@@ -1493,7 +1493,10 @@ function loadState(){ try{ const x = JSON.parse(localStorage.getItem("radar_f")|
   if(rs.length) EUR_RATE = rs[Math.floor(rs.length/2)];
   removeRobot();
   const age = (Date.now()/1000 - STATUS.last_run) / 3600;
-  $("#status").textContent = "Обновлено " + dtLocal(STATUS.last_run);
+  const quality = {full:"Полный сбор", partial:"Частичный сбор", error:"Ошибка сбора"};
+  $("#status").textContent = (quality[STATUS.quality] || "Сбор") + " " + dtLocal(STATUS.last_run)
+    + " · Последний полный: " + (STATUS.last_full ? dtLocal(STATUS.last_full) : "нет подтверждённого времени");
+  if (STATUS.quality && STATUS.quality !== "full") $("#status").classList.add("warn");
   const h = new Date(Date.now()+TZ_OFF).getUTCHours();
   if(age > 2 && h >= 9) { $("#status").classList.add("warn"); $("#status").textContent += " — давно не обновлялось"; }
   render();
