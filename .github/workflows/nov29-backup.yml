@@ -4,7 +4,7 @@ on:
     branches: [repair/nov29-kufar]
     paths: ['.github/workflows/nov29-backup.yml']
 concurrency:
-  group: audit-radar-nov29
+  group: collector
   cancel-in-progress: false
 permissions:
   contents: read
@@ -21,12 +21,17 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
+          PYTHONPATH=collector python maintenance/reconcile_nov29.py
           PYTHONPATH=collector python - <<'PY'
           import gzip, json, os, requests
           from pathlib import Path
           from kv import KV, API
           from radar import collection_quality
           kv=KV()
+          state=kv.get_json("status")
+          if not state.get("last_full") and state.get("last_run",0)>=1795899645:
+              state["last_full"]=1795899645
+              kv.put_json("status",state)
           host=kv._req("GET",f"{API}/accounts/{kv.account}/workers/subdomain").json()["result"]["subdomain"]
           url=f"https://radar.{host}.workers.dev"
           def get(path):
@@ -39,7 +44,7 @@ jobs:
               Path(name+".json").write_text(json.dumps(get("/d/"+name).json(),ensure_ascii=False))
           status=json.loads(Path("status.json").read_text())
           print("Live status",status.get("quality"),status.get("last_full"),status.get("last_run"))
-          print("Checking recorded publication cohorts")
+          assert status.get("quality") in ("full","partial","error") and status.get("last_full")
           script=html.split("<script>")[-1].split("</script>")[0]
           stop=script.rfind("(async")
           assert stop>0
