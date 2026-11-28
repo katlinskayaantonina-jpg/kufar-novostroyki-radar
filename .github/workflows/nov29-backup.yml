@@ -33,7 +33,6 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          sleep 70
           PYTHONPATH=collector python maintenance/replay_recorded_batch.py
           sleep 75
           PYTHONPATH=collector python maintenance/replay_recorded_batch.py
