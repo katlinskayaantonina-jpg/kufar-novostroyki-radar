@@ -23,12 +23,19 @@ jobs:
           PYTHONPATH=collector python - <<'PY'
           from kv import KV
           kv = KV()
-          for key in ("state", "cube", "catalog", "status"):
-              original = kv.get_bytes(key)
-              assert original
-              dest = "backup/nov29/" + key
-              if kv.get_bytes(dest) is None:
-                  kv.put_bytes(dest, original)
-                  assert kv.get_bytes(dest) == original
-              print(key, len(original))
+          from pathlib import Path
+          import hashlib
+          folder = Path("radar-backup")
+          folder.mkdir()
+          for key in ("state", "cube", "catalog", "status", "fast"):
+              value = kv.get_bytes(key)
+              if not value:
+                  raise RuntimeError("Missing " + key)
+              (folder / key).write_bytes(value)
+              print(key, len(value), hashlib.sha256(value).hexdigest())
           PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: radar-backup
+          path: radar-backup/
+          if-no-files-found: error
