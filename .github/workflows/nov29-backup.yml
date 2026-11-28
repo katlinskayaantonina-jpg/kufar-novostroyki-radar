@@ -4,7 +4,7 @@ on:
     branches: [repair/nov29-kufar]
     paths: ['.github/workflows/nov29-backup.yml']
 concurrency:
-  group: collector
+  group: audit-radar-nov29
   cancel-in-progress: false
 permissions:
   contents: read
@@ -21,21 +21,16 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          PYTHONPATH=collector python maintenance/reconcile_nov29.py
           PYTHONPATH=collector python - <<'PY'
           import gzip, json, os, requests
           from pathlib import Path
           from kv import KV, API
           from radar import collection_quality
           kv=KV()
-          state=kv.get_json("status")
-          if not state.get("last_full") and state.get("last_run",0)>=1795899645:
-              state["last_full"]=1795899645
-              kv.put_json("status",state)
           host=kv._req("GET",f"{API}/accounts/{kv.account}/workers/subdomain").json()["result"]["subdomain"]
           url=f"https://radar.{host}.workers.dev"
           def get(path):
-              response=requests.get(url+path,params={"k":os.environ["RADAR_KEY"]},timeout=60)
+              response=requests.get(url+path,params={"k":os.environ["RADAR_KEY"],"verify":os.environ["GITHUB_RUN_ID"]},timeout=60)
               assert response.status_code==200, response.status_code
               return response
           html=get("/").text
@@ -64,6 +59,29 @@ jobs:
           const cohort=ids.map(id=>FAST_DATA.ads[id].points[0]);
           assert.deepEqual(cohort.map(x=>[x[1],x[2]]),[[5,0],[7,1],[6,0],[12,1],[10,0],[22,0],[10,0]]);
           console.log("Verified cards, employee filter, publication count, totals and conversion",views,phone,100*phone/views);
+          S.emps.clear();
+          let employeeRows=0, medals=0;
+          for(const [day,D] of Object.entries(CUBE.days)){
+            Object.assign(S,{from:day,to:day});const A=aggregate();
+            const report=viewEmployees(A), expected=new Map(), fresh=new Set(D.ev.filter(e=>e[2]==="new").map(e=>e[1]));
+            for(const [id,a] of Object.entries(CAT.ads)){
+              if(!adOk(id,a))continue;
+              const k=empKey(a);if(!expected.has(k))expected.set(k,[0,0,0,0,0]);
+              const r=expected.get(k), [v,p]=D.a[id]||[0,0];
+              if(fresh.has(id)){r[0]++;r[1]+=v;r[2]+=p}else{r[3]+=v;r[4]+=p}
+            }
+            const ranked=[...expected].filter(x=>x[0].startsWith("p:")).sort((a,b)=>b[1][2]-a[1][2]||b[1][1]-a[1][1]||b[1][0]-a[1][0]).slice(0,3).filter(x=>x[1][2]>0).map(x=>x[0]);
+            for(const match of report.matchAll(/<tr[^>]*data-emp="([^"]+)"[^>]*>([\s\S]*?)<\/tr>/g)){
+              const [_,key,body]=match, r=expected.get(key);if(!r)continue;
+              const cells=[...body.matchAll(/<td class="num[^"]*">([^<]*)<\/td>/g)].map(x=>x[1]);
+              assert.deepEqual(cells.slice(1,6),r.map(fmt));
+              assert.equal(cells[6],r[1]+r[3]?pct(r[2]+r[4],r[1]+r[3]):"—");
+              const medal=ranked.indexOf(key);
+              if(medal>=0){assert(body.includes(["🥇","🥈","🥉"][medal]));medals++}
+              employeeRows++;
+            }
+          }
+          assert(employeeRows>0 && medals>0);console.log("Audited employee rows and medals",employeeRows,medals);
           Object.assign(S,{from:"2026-11-29",to:"2026-11-29"});
           assert(!aggregate().events.some(e=>e[2]==="new" && ids.includes(e[1])));
           ''')
