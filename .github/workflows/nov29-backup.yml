@@ -86,10 +86,13 @@ jobs:
                       prior=bisect.bisect_left(runs,obs)
                       a=cat.get(aid,{})
                       if a.get("fs")==obs and a.get("lt0")==placed and index and int(aid)>maxima[index-1]:
+                          print("high",aid,day_key(placed),day_key(obs),round((obs-placed)/3600,2))
                           counts["confirmed higher ID"]+=1
                           if prior and runs[prior-1]<=placed<=obs: counts["new since prior run"]+=1
                       if prior and runs[prior-1]<=placed<=obs: counts["prior-run window"]+=1
-                      if obs-placed<86400: counts["within 24h"]+=1
+                      if obs-placed<86400:
+                          counts["within 24h"]+=1
+                          print("late",aid,a.get("lt0")==placed,placed,obs,round((obs-placed)/3600,2))
                   if day_key(event[4])!=d and 0<=event[0]-event[4]<10800:
                       counts["recent cross-date mismatch"]+=1
           print("History audit",len(cube["days"]),dict(counts))
