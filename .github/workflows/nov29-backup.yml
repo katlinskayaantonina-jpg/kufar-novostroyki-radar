@@ -1,0 +1,34 @@
+name: Verify radar repair backup
+on:
+  push:
+    branches: [repair/nov29-kufar]
+    paths: ['.github/workflows/nov29-backup.yml']
+concurrency:
+  group: collector
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  backup:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with: { python-version: '3.12' }
+      - run: pip install -q requests
+      - env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          PYTHONPATH=collector python - <<'PY'
+          from kv import KV
+          kv = KV()
+          for key in ("state", "cube", "catalog", "status"):
+              original = kv.get_bytes(key)
+              assert original
+              dest = "backup/nov29/" + key
+              if kv.get_bytes(dest) is None:
+                  kv.put_bytes(dest, original)
+                  assert kv.get_bytes(dest) == original
+              print(key, len(original))
+          PY
