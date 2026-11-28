@@ -38,6 +38,7 @@ jobs:
           for name in ("catalog","cube","status","fast"):
               Path(name+".json").write_text(json.dumps(get("/d/"+name).json(),ensure_ascii=False))
           status=json.loads(Path("status.json").read_text())
+          print("snapshot time check",kv.get_json("state")["last_run"],json.load(open("catalog.json"))["generated"],json.load(open("cube.json"))["days"]["2026-11-29"]["runs"])
           print("Live status",status.get("quality"),status.get("last_full"),status.get("last_run"))
           assert status.get("last_run")
           script=html.split("<script>")[-1].split("</script>")[0]
