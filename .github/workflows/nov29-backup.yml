@@ -23,19 +23,13 @@ jobs:
           PYTHONPATH=collector python - <<'PY'
           from kv import KV
           kv = KV()
-          from pathlib import Path
-          import hashlib
-          folder = Path("radar-backup")
-          folder.mkdir()
-          for key in ("state", "cube", "catalog", "status", "fast"):
-              value = kv.get_bytes(key)
-              if not value:
-                  raise RuntimeError("Missing " + key)
-              (folder / key).write_bytes(value)
-              print(key, len(value), hashlib.sha256(value).hexdigest())
+          from datetime import datetime, timezone, timedelta
+          kv=KV()
+          z=timezone(timedelta(hours=3))
+          cat=kv.get_json("catalog")
+          cube=kv.get_json("cube")
+          for aid,a in cat["ads"].items():
+              t=a.get("lt0")
+              if t and datetime.fromtimestamp(t,z).strftime("%Y-%m-%d %H")=="2026-11-28 23" and "борискин" in (a.get("cn","")+" "+cat["profiles"].get(a.get("pid"),{}).get("name","")).lower():
+                  print(aid,datetime.fromtimestamp(t,z).strftime("%H:%M"),a.get("v"),a.get("p"),[(d,cube["days"][d]["a"].get(aid)) for d in ("2026-11-28","2026-11-29") if d in cube["days"]])
           PY
-      - uses: actions/upload-artifact@v4
-        with:
-          name: radar-backup
-          path: radar-backup/
-          if-no-files-found: error
