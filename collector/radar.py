@@ -347,7 +347,7 @@ def read_counter(ad_id: str) -> tuple[str, int | None, int | None, int]:
             STATS["counter_http_err"] += 1
             return ad_id, None, None, ts
         obj = r.json() if r.text.strip() else {}
-        if not isinstance(obj, dict):
+        if not isinstance(obj, dict) or obj.get("view") is None or obj.get("phoneview") is None:
             return ad_id, None, None, ts
         return ad_id, int(obj.get("view") or 0), int(obj.get("phoneview") or 0), ts
     except Exception:  # noqa: BLE001
@@ -495,6 +495,34 @@ def empty_day() -> dict:
     return {"a": {}, "ph": [], "vh": [], "ev": [], "cov": {}, "runs": []}
 
 
+def repair_publication_days(days):
+    moved = 0
+    for key, day in list(days.items()):
+        retained = []
+        for event in day["ev"]:
+            placed = event[4] if len(event) >= 5 and event[2] == "new" else None
+            if isinstance(placed, int) and 0 < event[0] - placed < 3 * 3600 and day_key(placed) != key:
+                target = days.setdefault(day_key(placed), empty_day())["ev"]
+                updated = [placed, *event[1:]]
+                if updated not in target:
+                    target.append(updated)
+                moved += 1
+            else:
+                retained.append(event)
+        day["ev"] = retained
+    return moved
+
+
+def collection_quality(district, feeds, stats):
+    counters = stats.get("measure_hot", 0) + stats.get("measure_cold", 0)
+    if (district and feeds and not stats.get("extra_err") and not stats.get("extra_budget_skipped")
+            and counters == stats.get("measured_ok", 0)):
+        return "full"
+    if district or feeds or any(stats.get(k) for k in ("district_ads", "feed_ads", "competitor_ads_now", "measured_ok")):
+        return "partial"
+    return "error"
+
+
 def main() -> int:
     t_start = time.time()
     run_ts = now_ts()
@@ -637,7 +665,11 @@ def main() -> int:
         if s is None:
             s = ads_state[aid] = {"fs": run_ts, "lt0": r["lt"], "v": None, "p": None, "m": 0, "lp": 0}
             if not bootstrap:
-                ev(aid, "new", "", r["lt"] or "")
+                placed = r["lt"]
+                verified = bool(placed and 0 < placed <= run_ts and int(aid) > prev_max_id)
+                if verified:
+                    s["baseline_from"] = placed
+                events.append([placed if verified else run_ts, aid, "new", "", placed or ""])
         else:
             if not s.get("act"):
                 ev(aid, "back")
@@ -741,6 +773,16 @@ def main() -> int:
             results.append(res)
     STATS["measured_ok"] = sum(1 for r in results if r[1] is not None)
 
+    quality = collection_quality(district_complete, feed_ok, STATS)
+    previous = kv.get_json("status") or {}
+    if quality == "error":
+        status = {"last_run": run_ts, "quality": quality, "last_full": previous.get("last_full"),
+                  "duration_s": round(time.time() - t_start), "stats": dict(STATS),
+                  "district_complete": district_complete, "feeds_ok": feed_ok, "full_feeds": full_feeds}
+        kv.put_json("status", status)
+        log("Ошибка сбора: " + json.dumps(dict(STATS), ensure_ascii=False))
+        return 1
+
     cube = kv.get_json("cube", default=None) or {"days": {}}
     if not state.get("fix_baseline_0810"):
         STATS["rebuilt_day"] = rebuild_day(kv, cube, "2026-10-08", ads_state)  # type: ignore[assignment]
@@ -772,7 +814,9 @@ def main() -> int:
         s = ads_state[aid]
         raw_rows[day_key(ts)].append([aid, ts, v, p])
         prev_v, prev_p, prev_m = s.get("v"), s.get("p"), s.get("m") or 0
-        if (prev_m == 0 and not bootstrap and s.get("fs") == run_ts and s.get("lt") and ts - s["lt"] < 3 * 3600
+        if prev_m == 0 and s.get("baseline_from") and ts >= s["baseline_from"]:
+            prev_v, prev_p, prev_m = 0, 0, s["baseline_from"]
+        elif (prev_m == 0 and not bootstrap and s.get("fs") == run_ts and s.get("lt") and ts - s["lt"] < 3 * 3600
                 and int(aid) > prev_max_id and s.get("lt0") == s.get("lt")):
             # действительно новое объявление (номер больше всех, что мы видели раньше):
             # считаем от нуля с момента размещения. Старые объявления, впервые попавшие в радар, так не считаем.
@@ -805,6 +849,7 @@ def main() -> int:
     log("Шаг 5: сохранение")
     for e in events:
         days.setdefault(day_key(e[0]), empty_day())["ev"].append(e)
+    STATS["publication_days_repaired"] = repair_publication_days(days)
     # реклама за день: 2 = VIP (polepos), 1 = выделение; VIP перекрывает выделение
     today_d = days.setdefault(day_key(run_ts), empty_day())
     pr = today_d.setdefault("pr", {})
@@ -877,6 +922,7 @@ def main() -> int:
 
     duration = round(time.time() - t_start)
     status = {
+        "quality": quality, "last_full": run_ts if quality == "full" else previous.get("last_full"),
         "last_run": run_ts, "duration_s": duration, "bootstrap": bootstrap,
         "district_complete": district_complete, "full_feeds": full_feeds, "feeds_ok": feed_ok,
         "stats": dict(STATS), "sizes": {"state": size_state, "cube": size_cube, "catalog": size_cat},
@@ -890,7 +936,7 @@ def main() -> int:
     log("Готово: " + summary)
     if os.environ.get("GITHUB_ACTIONS"):
         print(f"::notice title=collect::{summary}")
-    return 0
+    return 0 if quality == "full" else 1
 
 
 if __name__ == "__main__":
