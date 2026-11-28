@@ -346,9 +346,15 @@ def read_counter(ad_id: str) -> tuple[str, int | None, int | None, int]:
         if r.status_code != 200:
             STATS["counter_http_err"] += 1
             return ad_id, None, None, ts
-        obj = r.json() if r.text.strip() else {}
-        if not isinstance(obj, dict) or obj.get("view") is None or obj.get("phoneview") is None:
+        if not r.text.strip():
+            STATS["counter_empty_body"] += 1
             return ad_id, None, None, ts
+        obj = r.json()
+        if not isinstance(obj, dict) or not any(obj.get(k) is not None for k in ("view", "phoneview")):
+            STATS["counter_no_metrics"] += 1
+            return ad_id, None, None, ts
+        if "phoneview" not in obj:
+            STATS["counter_sparse_phone"] += 1
         return ad_id, int(obj.get("view") or 0), int(obj.get("phoneview") or 0), ts
     except Exception:  # noqa: BLE001
         STATS["counter_err"] += 1
