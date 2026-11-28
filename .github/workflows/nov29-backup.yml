@@ -68,12 +68,28 @@ jobs:
           import json,collections
           cube=json.load(open("cube.json"))
           counts=collections.Counter()
+          import bisect
+          runs=sorted(t for D in cube["days"].values() for t in D.get("runs",[]))
+          cat=json.load(open("catalog.json"))["ads"]
+          observed=sorted((a["fs"],int(i)) for i,a in cat.items() if a.get("fs") and i.isdigit())
+          times=[x[0] for x in observed]
+          from itertools import accumulate
+          maxima=list(accumulate((x[1] for x in observed),max))
           for d,day in sorted(cube["days"].items()):
               for event in day["ev"]:
                   if event[2]!="new" or not isinstance(event[4],int):continue
                   from radar import day_key
                   if day_key(event[4])!=d:
-                      counts["old discovery or stale listing time (>3h)"]+=1
+                      counts["cross"]+=1
+                      obs,aid,_,_,placed=event
+                      index=bisect.bisect_left(times,obs)
+                      prior=bisect.bisect_left(runs,obs)
+                      a=cat.get(aid,{})
+                      if a.get("fs")==obs and a.get("lt0")==placed and index and int(aid)>maxima[index-1]:
+                          counts["confirmed higher ID"]+=1
+                          if prior and runs[prior-1]<=placed<=obs: counts["new since prior run"]+=1
+                      if prior and runs[prior-1]<=placed<=obs: counts["prior-run window"]+=1
+                      if obs-placed<86400: counts["within 24h"]+=1
                   if day_key(event[4])!=d and 0<=event[0]-event[4]<10800:
                       counts["recent cross-date mismatch"]+=1
           print("History audit",len(cube["days"]),dict(counts))
