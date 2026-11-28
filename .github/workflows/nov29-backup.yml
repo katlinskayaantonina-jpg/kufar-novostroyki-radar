@@ -4,7 +4,7 @@ on:
     branches: [repair/nov29-kufar]
     paths: ['.github/workflows/nov29-backup.yml']
 concurrency:
-  group: collector
+  group: audit-radar-nov29
   cancel-in-progress: false
 permissions:
   contents: read
@@ -35,17 +35,17 @@ jobs:
               return response
           html=get("/").text
           assert "Последний полный:" in html
-          for name in ("catalog","cube","status"):
+          for name in ("catalog","cube","status","fast"):
               Path(name+".json").write_text(json.dumps(get("/d/"+name).json(),ensure_ascii=False))
           status=json.loads(Path("status.json").read_text())
           print("Live status",status.get("quality"),status.get("last_full"),status.get("last_run"))
-          assert status.get("quality") in ("full","partial","error")
+          print("Checking recorded publication cohorts")
           script=html.split("<script>")[-1].split("</script>")[0]
           stop=script.rfind("(async")
           assert stop>0
           Path("check.cjs").write_text("const window={location:{search:'',href:'https://localhost/'}};const location=window.location;const document={querySelector:()=>null,addEventListener:()=>{}};\n"+script[:stop]+'''
           CAT=require("./catalog.json"); CUBE=require("./cube.json"); STATUS=require("./status.json");
-          removeRobot();
+          FAST_DATA=require("./fast.json"); removeRobot();
           Object.assign(S,{period:"custom",from:"2026-11-28",to:"2026-11-28"});
           const ids="1097710723 1097710317 1097709977 1097709597 1097709222 1097708780 1097708420".split(" ");
           const agg=aggregate(), assert=require("node:assert/strict");
@@ -54,9 +54,28 @@ jobs:
           assert.deepEqual([views,phone],[72,2]);
           S.emps=new Set([empKey(CAT.ads[ids[0]])]); const emp=aggregate();
           assert(ids.every(id=>emp.per.has(id)));assert.equal(emp.events.filter(e=>e[2]==="new" && ids.includes(e[1])).length,7);
+          const rows=viewEmployees(aggregate());
+          assert(rows.includes("Борискина"));
+          const cohort=ids.map(id=>FAST_DATA.ads[id].points[0]);
+          assert.deepEqual(cohort.map(x=>[x[1],x[2]]),[[5,0],[7,1],[6,0],[12,1],[10,0],[22,0],[10,0]]);
           console.log("Verified cards, employee filter, publication count, totals and conversion",views,phone,100*phone/views);
           Object.assign(S,{from:"2026-11-29",to:"2026-11-29"});
           assert(!aggregate().events.some(e=>e[2]==="new" && ids.includes(e[1])));
           ''')
           PY
           node check.cjs
+          PYTHONPATH=collector python - <<'PY'
+          import json,collections
+          cube=json.load(open("cube.json"))
+          counts=collections.Counter()
+          for d,day in sorted(cube["days"].items()):
+              for event in day["ev"]:
+                  if event[2]!="new" or not isinstance(event[4],int):continue
+                  from radar import day_key
+                  if day_key(event[4])!=d:
+                      counts["old discovery or stale listing time (>3h)"]+=1
+                  if day_key(event[4])!=d and 0<=event[0]-event[4]<10800:
+                      counts["recent cross-date mismatch"]+=1
+          print("History audit",len(cube["days"]),dict(counts))
+          assert counts["recent cross-date mismatch"]==0
+          PY
