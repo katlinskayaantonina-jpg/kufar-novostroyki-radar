@@ -17,43 +17,46 @@ jobs:
         with: { python-version: '3.12' }
       - run: pip install -q requests
       - env:
+          RADAR_KEY: ${{ secrets.RADAR_KEY }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           PYTHONPATH=collector python - <<'PY'
-          import copy
-          from radar import KV, collection_quality, repair_publication_days, local
-          assert collection_quality(False,False,{"search_403":12,"measure_hot":3146,"measure_cold":9})=="error"
-          assert collection_quality(True,False,{"measured_ok":1,"measure_hot":1})=="partial"
-          assert collection_quality(True,True,{"measured_ok":1,"measure_hot":1})=="full"
+          import gzip, json, os, requests
+          from pathlib import Path
+          from kv import KV, API
+          from radar import collection_quality
           kv=KV()
-          cube=kv.get_json("cube")
-          days=cube["days"]
-          ids="1097710723 1097710317 1097709977 1097709597 1097709222 1097708780 1097708420".split()
-          for aid in ids:
-              print("before",aid,[(d,e) for d in ("2026-11-28","2026-11-29") for e in days[d]["ev"] if e[1]==aid and e[2]=="new"])
-          moved=repair_publication_days(days)
-          assert not repair_publication_days(days)
-          for aid in ids:
-              assert sum(e[1]==aid and e[2]=="new" for e in days["2026-11-28"]["ev"])==1
-              assert not any(e[1]==aid and e[2]=="new" for e in days["2026-11-29"]["ev"])
-          raw=kv.get_json("raw:2026-11-29")
-          for aid in ids:
-              row=min((r for r in raw if str(r[0])==aid),key=lambda r:r[1])
-              print("first",aid,local(row[1]).isoformat(),row[2:],days["2026-11-28"]["a"].get(aid))
-          if moved:
-              kv.put_json("cube",cube)
-          print("Moved",moved,"across",len(days),"days")
+          host=kv._req("GET",f"{API}/accounts/{kv.account}/workers/subdomain").json()["result"]["subdomain"]
+          url=f"https://radar.{host}.workers.dev"
+          def get(path):
+              response=requests.get(url+path,params={"k":os.environ["RADAR_KEY"]},timeout=60)
+              assert response.status_code==200, response.status_code
+              return response
+          html=get("/").text
+          assert "Последний полный:" in html
+          for name in ("catalog","cube","status"):
+              Path(name+".json").write_text(json.dumps(get("/d/"+name).json(),ensure_ascii=False))
+          status=json.loads(Path("status.json").read_text())
+          print("Live status",status.get("quality"),status.get("last_full"),status.get("last_run"))
+          assert status.get("quality") in ("full","partial","error")
+          script=html.split("<script>")[-1].split("</script>")[0]
+          stop=script.rfind("(async")
+          assert stop>0
+          Path("check.cjs").write_text("const window={location:{search:'',href:'https://localhost/'}};const location=window.location;const document={querySelector:()=>null,addEventListener:()=>{}};\n"+script[:stop]+'''
+          CAT=require("./catalog.json"); CUBE=require("./cube.json"); STATUS=require("./status.json");
+          removeRobot();
+          Object.assign(S,{period:"custom",from:"2026-11-28",to:"2026-11-28"});
+          const ids="1097710723 1097710317 1097709977 1097709597 1097709222 1097708780 1097708420".split(" ");
+          const agg=aggregate(), assert=require("node:assert/strict");
+          let views=0, phone=0;
+          for(const id of ids){const row=agg.per.get(id);assert.equal(row.ev.filter(e=>e[2]==="new").length,1);views+=row.dv;phone+=row.dp;}
+          assert.deepEqual([views,phone],[72,2]);
+          S.emps=new Set([empKey(CAT.ads[ids[0]])]); const emp=aggregate();
+          assert(ids.every(id=>emp.per.has(id)));assert.equal(emp.events.filter(e=>e[2]==="new" && ids.includes(e[1])).length,7);
+          console.log("Verified cards, employee filter, publication count, totals and conversion",views,phone,100*phone/views);
+          Object.assign(S,{from:"2026-11-29",to:"2026-11-29"});
+          assert(!aggregate().events.some(e=>e[2]==="new" && ids.includes(e[1])));
+          ''')
           PY
-      - run: |
-          node --input-type=module - <<'JS'
-          import assert from 'node:assert/strict';
-          import { runCollectionSlot } from './worker/src/recovery.mjs';
-          for(const [conclusion,expected] of [['failure','dispatched'],['success','slot_complete']]){
-            const slot=Date.parse('2026-11-28T20:30:00Z');
-            let posts=0;
-            const req=async(u,o)=>{if(o.method==='POST')posts++;return {ok:true,json:async()=>({workflow_runs:[{status:'completed',created_at:new Date(slot).toISOString(),conclusion}]})}};
-            assert.equal(await runCollectionSlot(slot+900000,'test',req),expected);
-            assert.equal(posts,conclusion==='failure'?1:0);
-          }
-          JS
+          node check.cjs
