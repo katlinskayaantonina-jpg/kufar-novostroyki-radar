@@ -1008,6 +1008,9 @@ function viewPromo(){
 function openAd(id){
   const archive = (FAST_DATA.ads||{})[id];
   const a = CAT.ads[id] || (archive ? {...archive.a, lt0:archive.t} : null); if(!a) return;
+  const first = archive?.points?.[0];
+  const firstLine = first ? `Первый сохранённый замер: ${dtLocal(first[0])} · просмотров: ${fmt(first[1])} · открытий номера: ${fmt(first[2])}.` : "";
+  const crossed = first && archive.t && dayOfTs(first[0]) !== dayOfTs(archive.t);
   const keys = Object.keys(CUBE.days).sort();
   const series = keys.map(d => [d, (CUBE.days[d].a[id]||[0,0])]);
   const evs = keys.flatMap(d => CUBE.days[d].ev.filter(e => e[1]===id)).sort((x,y)=>y[0]-x[0]);
@@ -1018,6 +1021,7 @@ function openAd(id){
     <p>${esc(a.ad||"")}<br>${esc(a.seller||empName(empKey(a)))} · ${esc(CAT.companies[a.c]||"")}<br>
     ${esc(a.r||"?")} комн. · ${fmt1(a.a)} м² · этаж ${esc(a.fl||"?")}/${esc(a.ft||"?")} · ${fmt(eur(a))} € · ${eur(a)&&a.a?fmt(eur(a)/a.a)+" €/м²":""}<br>
     ${a.yb?`Год постройки: ${esc(a.yb)}<br>`:""}Размещено: ${dtLocal(a.lt0||a.lt)} · последнее поднятие: ${dtLocal(a.lt)} · всего просмотров: ${fmt(a.v)} · открытий номера: ${fmt(a.p)}<br>
+    ${firstLine}${crossed ? " Замер сделан после полуночи. Распределение этого прироста по суткам оценочное." : ""}<br>
     ${promoBadges(a)} ${a.act?"":"<b>Снято с публикации</b>"}</p>
     <p><a href="https://re.kufar.by/vi/${esc(id)}" target="_blank" rel="noopener noreferrer">Открыть на Kufar ↗</a></p>
     ${!CAT.ads[id] ? `<p class="note">Снятое объявление сохранено в архиве быстрых стартов. Дневная история старше срока хранения основного отчёта может быть недоступна.</p>` : ""}<h2>Просмотры по дням</h2>${barChart(series.map(x=>x[1][0]), lab, "bar-v")}
@@ -1492,7 +1496,7 @@ function loadState(){ try{ const x = JSON.parse(localStorage.getItem("radar_f")|
   const rs = Object.values(CAT.ads).filter(a => a.pe && a.pu).map(a => a.pe/a.pu).sort((x,y)=>x-y);
   if(rs.length) EUR_RATE = rs[Math.floor(rs.length/2)];
   removeRobot();
-  const age = (Date.now()/1000 - STATUS.last_run) / 3600;
+  const age = STATUS.last_full ? (Date.now()/1000 - STATUS.last_full) / 3600 : 0;
   const quality = {full:"Полный сбор", partial:"Частичный сбор", error:"Ошибка сбора"};
   $("#status").textContent = (quality[STATUS.quality] || "Сбор") + " " + dtLocal(STATUS.last_run)
     + " · Последний полный: " + (STATUS.last_full ? dtLocal(STATUS.last_full) : "нет подтверждённого времени");
