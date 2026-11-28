@@ -28,7 +28,7 @@ snapshot = kv.get_bytes("cube")
 assert kv.get_json("cube")==cube
 kv.put_bytes("backup/nov29/before-partial-replay", snapshot)
 seen = {k:{**s,"unp":s["c"]} for k,s in after["ads"].items() if s.get("ls")==ts}
-results = [r for r in read("partial","raw_2026-11-29") if ts <= r[1] < ts+561]
+results = [(aid,v,p,time) for aid,time,v,p in read("partial","raw_2026-11-29") if ts <= time < ts+561]
 assert (len(seen), len(results), len({r[0] for r in results})) == (7694,379,379)
 src = inspect.getsource(radar.main)
 env = {**vars(radar),"cube":cube,"run_ts":ts,"current":seen,"ads_state":before["ads"],
