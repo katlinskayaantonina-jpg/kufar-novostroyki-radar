@@ -1008,9 +1008,11 @@ function viewPromo(){
 function openAd(id){
   const archive = (FAST_DATA.ads||{})[id];
   const a = CAT.ads[id] || (archive ? {...archive.a, lt0:archive.t} : null); if(!a) return;
-  const first = archive?.points?.[0];
+  const historyDay = CUBE.days[dayOfTs(a.lt0 || a.fs || a.lt || 0)];
+  const saved = historyDay?.ev.find(e => e[1] === id && e[2] === "new" && Array.isArray(e[5]));
+  const first = archive?.points?.[0] || saved?.[5];
   const firstLine = first ? `Первый сохранённый замер: ${dtLocal(first[0])} · просмотров: ${fmt(first[1])} · открытий номера: ${fmt(first[2])}.` : "";
-  const crossed = first && archive.t && dayOfTs(first[0]) !== dayOfTs(archive.t);
+  const crossed = first && dayOfTs(first[0]) !== dayOfTs(a.lt0 || archive?.t || a.fs);
   const keys = Object.keys(CUBE.days).sort();
   const series = keys.map(d => [d, (CUBE.days[d].a[id]||[0,0])]);
   const evs = keys.flatMap(d => CUBE.days[d].ev.filter(e => e[1]===id)).sort((x,y)=>y[0]-x[0]);
