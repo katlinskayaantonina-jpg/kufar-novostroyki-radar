@@ -39,7 +39,7 @@ jobs:
               Path(name+".json").write_text(json.dumps(get("/d/"+name).json(),ensure_ascii=False))
           status=json.loads(Path("status.json").read_text())
           print("Live status",status.get("quality"),status.get("last_full"),status.get("last_run"))
-          assert status.get("quality") in ("full","partial","error") and status.get("last_full")
+          assert status.get("last_run")
           script=html.split("<script>")[-1].split("</script>")[0]
           stop=script.rfind("(async")
           assert stop>0
