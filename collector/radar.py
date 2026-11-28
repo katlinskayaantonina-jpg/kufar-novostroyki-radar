@@ -665,7 +665,11 @@ def main() -> int:
         if s is None:
             s = ads_state[aid] = {"fs": run_ts, "lt0": r["lt"], "v": None, "p": None, "m": 0, "lp": 0}
             if not bootstrap:
-                ev(aid, "new", "", r["lt"] or "")
+                placed = r["lt"]
+                verified = bool(placed and 0 < placed <= run_ts and int(aid) > prev_max_id)
+                if verified:
+                    s["baseline_from"] = placed
+                events.append([placed if verified else run_ts, aid, "new", "", placed or ""])
         else:
             if not s.get("act"):
                 ev(aid, "back")
@@ -769,6 +773,16 @@ def main() -> int:
             results.append(res)
     STATS["measured_ok"] = sum(1 for r in results if r[1] is not None)
 
+    quality = collection_quality(district_complete, feed_ok, STATS)
+    previous = kv.get_json("status") or {}
+    if quality == "error":
+        status = {"last_run": run_ts, "quality": quality, "last_full": previous.get("last_full"),
+                  "duration_s": round(time.time() - t_start), "stats": dict(STATS),
+                  "district_complete": district_complete, "feeds_ok": feed_ok, "full_feeds": full_feeds}
+        kv.put_json("status", status)
+        log("Ошибка сбора: " + json.dumps(dict(STATS), ensure_ascii=False))
+        return 1
+
     cube = kv.get_json("cube", default=None) or {"days": {}}
     if not state.get("fix_baseline_0810"):
         STATS["rebuilt_day"] = rebuild_day(kv, cube, "2026-10-08", ads_state)  # type: ignore[assignment]
@@ -800,7 +814,9 @@ def main() -> int:
         s = ads_state[aid]
         raw_rows[day_key(ts)].append([aid, ts, v, p])
         prev_v, prev_p, prev_m = s.get("v"), s.get("p"), s.get("m") or 0
-        if (prev_m == 0 and not bootstrap and s.get("fs") == run_ts and s.get("lt") and ts - s["lt"] < 3 * 3600
+        if prev_m == 0 and s.get("baseline_from") and ts >= s["baseline_from"]:
+            prev_v, prev_p, prev_m = 0, 0, s["baseline_from"]
+        elif (prev_m == 0 and not bootstrap and s.get("fs") == run_ts and s.get("lt") and ts - s["lt"] < 3 * 3600
                 and int(aid) > prev_max_id and s.get("lt0") == s.get("lt")):
             # действительно новое объявление (номер больше всех, что мы видели раньше):
             # считаем от нуля с момента размещения. Старые объявления, впервые попавшие в радар, так не считаем.
@@ -905,8 +921,6 @@ def main() -> int:
     size_cat = kv.put_json("catalog", catalog)
 
     duration = round(time.time() - t_start)
-    quality = collection_quality(district_complete, feed_ok, STATS)
-    previous = kv.get_json("status") or {}
     status = {
         "quality": quality, "last_full": run_ts if quality == "full" else previous.get("last_full"),
         "last_run": run_ts, "duration_s": duration, "bootstrap": bootstrap,
