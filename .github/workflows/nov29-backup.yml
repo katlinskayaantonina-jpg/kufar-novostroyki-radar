@@ -21,15 +21,39 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           PYTHONPATH=collector python - <<'PY'
-          from kv import KV
-          kv = KV()
-          from datetime import datetime, timezone, timedelta
+          import copy
+          from radar import KV, collection_quality, repair_publication_days, local
+          assert collection_quality(False,False,{"search_403":12,"measure_hot":3146,"measure_cold":9})=="error"
+          assert collection_quality(True,False,{"measured_ok":1,"measure_hot":1})=="partial"
+          assert collection_quality(True,True,{"measured_ok":1,"measure_hot":1})=="full"
           kv=KV()
-          z=timezone(timedelta(hours=3))
-          cat=kv.get_json("catalog")
           cube=kv.get_json("cube")
-          for aid,a in cat["ads"].items():
-              t=a.get("lt0")
-              if t and datetime.fromtimestamp(t,z).strftime("%Y-%m-%d %H")=="2026-11-28 23" and "борискин" in (a.get("cn","")+" "+cat["profiles"].get(a.get("pid"),{}).get("name","")).lower():
-                  print(aid,datetime.fromtimestamp(t,z).strftime("%H:%M"),a.get("v"),a.get("p"),[(d,cube["days"][d]["a"].get(aid)) for d in ("2026-11-28","2026-11-29") if d in cube["days"]])
+          days=cube["days"]
+          ids="1097710723 1097710317 1097709977 1097709597 1097709222 1097708780 1097708420".split()
+          for aid in ids:
+              print("before",aid,[(d,e) for d in ("2026-11-28","2026-11-29") for e in days[d]["ev"] if e[1]==aid and e[2]=="new"])
+          moved=repair_publication_days(days)
+          assert not repair_publication_days(days)
+          for aid in ids:
+              assert sum(e[1]==aid and e[2]=="new" for e in days["2026-11-28"]["ev"])==1
+              assert not any(e[1]==aid and e[2]=="new" for e in days["2026-11-29"]["ev"])
+          raw=kv.get_json("raw:2026-11-29")
+          for aid in ids:
+              row=min((r for r in raw if str(r[0])==aid),key=lambda r:r[1])
+              print("first",aid,local(row[1]).isoformat(),row[2:],days["2026-11-28"]["a"].get(aid))
+          if moved:
+              kv.put_json("cube",cube)
+          print("Moved",moved,"across",len(days),"days")
           PY
+      - run: |
+          node --input-type=module - <<'JS'
+          import assert from 'node:assert/strict';
+          import { runCollectionSlot } from './worker/src/recovery.mjs';
+          for(const [conclusion,expected] of [['failure','dispatched'],['success','slot_complete']]){
+            const slot=Date.parse('2026-11-28T20:30:00Z');
+            let posts=0;
+            const req=async(u,o)=>{if(o.method==='POST')posts++;return {ok:true,json:async()=>({workflow_runs:[{status:'completed',created_at:new Date(slot).toISOString(),conclusion}]})}};
+            assert.equal(await runCollectionSlot(slot+900000,'test',req),expected);
+            assert.equal(posts,conclusion==='failure'?1:0);
+          }
+          JS
