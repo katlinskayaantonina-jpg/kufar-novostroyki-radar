@@ -335,30 +335,55 @@ def resolve_profile(ad_id: str) -> str | None:
 
 
 # ---------------------------------------------------------------- счётчики
-def read_counter(ad_id: str) -> tuple[str, int | None, int | None, int]:
+# An HTTP 200 empty JSON map is an explicit response without measurements,
+# not an observed zero.  Keep the old sample and try missing observations once.
+COUNTER_RETRY_CAP = 200
+
+
+def read_counter(ad_id: str, *, attempts=3) -> tuple[str, int | None, int | None, int, str]:
     url = STAT_API + ad_id
     if "increment" in url.lower() or not re.fullmatch(r"\d{5,20}", ad_id):
-        return ad_id, None, None, now_ts()
+        return ad_id, None, None, now_ts(), "counter_invalid_id"
     try:
         r = http_get(url, headers={"User-Agent": H["User-Agent"], "Accept": "application/json", "Referer": "https://re.kufar.by/"},
-                     timeout=(5, 15), attempts=3, allow_redirects=False)
+                     timeout=(5, 15), attempts=attempts, allow_redirects=False)
         ts = now_ts()
         if r.status_code != 200:
-            STATS["counter_http_err"] += 1
-            return ad_id, None, None, ts
+            return ad_id, None, None, ts, "counter_http_err"
         if not r.text.strip():
-            STATS["counter_empty_body"] += 1
-            return ad_id, None, None, ts
+            return ad_id, None, None, ts, "counter_empty_body"
         obj = r.json()
+        if isinstance(obj, dict) and not obj:
+            return ad_id, None, None, ts, "counter_empty_map"
         if not isinstance(obj, dict) or not any(obj.get(k) is not None for k in ("view", "phoneview")):
-            STATS["counter_no_metrics"] += 1
-            return ad_id, None, None, ts
-        if "phoneview" not in obj:
-            STATS["counter_sparse_phone"] += 1
-        return ad_id, int(obj.get("view") or 0), int(obj.get("phoneview") or 0), ts
+            return ad_id, None, None, ts, "counter_no_metrics"
+        v, p = int(obj.get("view") or 0), int(obj.get("phoneview") or 0)
+        if min(v, p) < 0:
+            return ad_id, None, None, ts, "counter_invalid_metrics"
+        return ad_id, v, p, ts, "counter_sparse_phone" if "phoneview" not in obj else "counter_measured"
     except Exception:  # noqa: BLE001
-        STATS["counter_err"] += 1
-        return ad_id, None, None, now_ts()
+        return ad_id, None, None, now_ts(), "counter_err"
+
+
+def collect_counter_results(ids, reader=read_counter, stats=None):
+    if stats is None:
+        stats = STATS
+    with cf.ThreadPoolExecutor(COUNTER_WORKERS) as ex:
+        observations = list(ex.map(reader, ids))
+        # Do not amplify an outage: only one extra read of each missing sample,
+        # and at most COUNTER_RETRY_CAP per entire collection.
+        retry_indexes = [i for i, r in enumerate(observations) if r[1] is None and r[4] != "counter_invalid_id"][:COUNTER_RETRY_CAP]
+        stats["counter_retry_attempted"] = len(retry_indexes)
+        for i, res in zip(retry_indexes, ex.map(lambda aid: reader(aid, attempts=1),
+                                                [observations[i][0] for i in retry_indexes])):
+            if res[1] is not None:
+                stats["counter_retry_recovered"] += 1
+            observations[i] = res
+    # Final outcomes only: an initially failed request that recovered must not
+    # count against measurement coverage. Unknown samples are never written as 0.
+    stats.update(r[4] for r in observations)
+    stats["measured_ok"] = sum(r[1] is not None for r in observations)
+    return [r[:4] for r in observations]
 
 
 def bucket_for(t0: int, t1: int) -> tuple[str, int]:
@@ -519,10 +544,25 @@ def repair_publication_days(days):
     return moved
 
 
+def collection_health(district, feeds, stats):
+    attempted = stats.get("measure_hot", 0) + stats.get("measure_cold", 0)
+    measured = stats.get("measured_ok", 0)
+    unavailable = stats.get("counter_empty_map", 0)
+    inventory = bool(district and feeds and not stats.get("extra_err") and not stats.get("extra_budget_skipped"))
+    missing = max(0, attempted - measured)
+    # Empty JSON maps are a completed HTTP read, but are NOT measurements.
+    # Only a verified inventory with at least some real data (or no samples due)
+    # and no unexplained missing reads may finish without a watchdog retry.
+    complete = bool(inventory and 0 <= measured <= attempted and
+                    missing == unavailable and (measured > 0 or attempted == 0))
+    return {"inventory_complete": inventory, "collection_complete": complete,
+            "counter_attempted": attempted, "counter_measured": measured,
+            "counter_unavailable": unavailable, "counter_failed": max(0, missing - unavailable)}
+
+
 def collection_quality(district, feeds, stats):
-    counters = stats.get("measure_hot", 0) + stats.get("measure_cold", 0)
-    if (district and feeds and not stats.get("extra_err") and not stats.get("extra_budget_skipped")
-            and counters == stats.get("measured_ok", 0)):
+    health = collection_health(district, feeds, stats)
+    if health["inventory_complete"] and health["counter_attempted"] == health["counter_measured"]:
         return "full"
     if district or feeds or any(stats.get(k) for k in ("district_ads", "feed_ads", "competitor_ads_now", "measured_ok")):
         return "partial"
@@ -773,18 +813,18 @@ def main() -> int:
     to_measure = hot + cold
     STATS["measure_hot"], STATS["measure_cold"] = len(hot), len(cold)
 
-    results = []
-    with cf.ThreadPoolExecutor(COUNTER_WORKERS) as ex:
-        for res in ex.map(read_counter, to_measure):
-            results.append(res)
-    STATS["measured_ok"] = sum(1 for r in results if r[1] is not None)
+    results = collect_counter_results(to_measure)
 
+    health = collection_health(district_complete, feed_ok, STATS)
     quality = collection_quality(district_complete, feed_ok, STATS)
     previous = kv.get_json("status") or {}
+    last_inventory_full = (run_ts if health["inventory_complete"] else
+                           previous.get("last_inventory_full") or previous.get("last_full"))
     if quality == "error":
         status = {"last_run": run_ts, "quality": quality, "last_full": previous.get("last_full"),
                   "duration_s": round(time.time() - t_start), "stats": dict(STATS),
-                  "district_complete": district_complete, "feeds_ok": feed_ok, "full_feeds": full_feeds}
+                  "district_complete": district_complete, "feeds_ok": feed_ok, "full_feeds": full_feeds,
+                  "last_inventory_full": last_inventory_full, **health}
         kv.put_json("status", status)
         log("Ошибка сбора: " + json.dumps(dict(STATS), ensure_ascii=False))
         return 1
@@ -931,18 +971,20 @@ def main() -> int:
         "quality": quality, "last_full": run_ts if quality == "full" else previous.get("last_full"),
         "last_run": run_ts, "duration_s": duration, "bootstrap": bootstrap,
         "district_complete": district_complete, "full_feeds": full_feeds, "feeds_ok": feed_ok,
+        "last_inventory_full": last_inventory_full, **health,
         "stats": dict(STATS), "sizes": {"state": size_state, "cube": size_cube, "catalog": size_cat},
         "polygon_source": state.get("polygon_source"),
     }
     kv.put_json("status", status)
     summary = json.dumps({"sec": duration, "boot": bootstrap, "district_complete": district_complete,
-                          "full_feeds": full_feeds, "poly": state.get("polygon_source"), **dict(STATS),
+                          "full_feeds": full_feeds, "feeds_ok": feed_ok, "quality": quality,
+                          **health, "poly": state.get("polygon_source"), **dict(STATS),
                           "kb": {"state": size_state // 1024, "cube": size_cube // 1024, "catalog": size_cat // 1024}},
                          ensure_ascii=False)
     log("Готово: " + summary)
     if os.environ.get("GITHUB_ACTIONS"):
         print(f"::notice title=collect::{summary}")
-    return 0 if quality == "full" else 1
+    return 0 if health["collection_complete"] else 1
 
 
 if __name__ == "__main__":

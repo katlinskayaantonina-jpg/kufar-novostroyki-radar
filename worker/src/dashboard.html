@@ -1498,13 +1498,26 @@ function loadState(){ try{ const x = JSON.parse(localStorage.getItem("radar_f")|
   const rs = Object.values(CAT.ads).filter(a => a.pe && a.pu).map(a => a.pe/a.pu).sort((x,y)=>x-y);
   if(rs.length) EUR_RATE = rs[Math.floor(rs.length/2)];
   removeRobot();
-  const age = STATUS.last_full ? (Date.now()/1000 - STATUS.last_full) / 3600 : 0;
-  const quality = {full:"Полный сбор", partial:"Частичный сбор", error:"Ошибка сбора"};
-  $("#status").textContent = (quality[STATUS.quality] || "Сбор") + " " + dtLocal(STATUS.last_run)
-    + " · Последний полный: " + (STATUS.last_full ? dtLocal(STATUS.last_full) : "нет подтверждённого времени");
-  if (STATUS.quality && STATUS.quality !== "full") $("#status").classList.add("warn");
+  const stats = STATUS.stats || {};
+  const inventoryComplete = STATUS.inventory_complete ?? (STATUS.district_complete === true && STATUS.feeds_ok === true && !stats.extra_err && !stats.extra_budget_skipped);
+  const inventoryAt = STATUS.last_inventory_full || (inventoryComplete ? STATUS.last_run : STATUS.last_full);
+  const age = inventoryAt ? (Date.now()/1000 - inventoryAt) / 3600 : null;
+  const attempted = STATUS.counter_attempted ?? ((stats.measure_hot || 0) + (stats.measure_cold || 0));
+  const measured = STATUS.counter_measured ?? stats.measured_ok;
+  const hasCoverage = Number.isInteger(attempted) && Number.isInteger(measured) && measured >= 0 && measured <= attempted;
+  const statusEl = $("#status");
+  let label = inventoryComplete ? "Объявления: полный обход " + dtLocal(STATUS.last_run)
+    : (STATUS.quality === "error" ? "Ошибка сбора " : "Объявления: неполный обход ") + dtLocal(STATUS.last_run)
+      + " · Последний полный обход: " + (inventoryAt ? dtLocal(inventoryAt) : "не подтверждён");
+  if (hasCoverage && attempted > 0) label += " · Счётчики: " + measured.toLocaleString("ru-RU") + " из " + attempted.toLocaleString("ru-RU")
+    + (measured < attempted ? " (нет данных: " + (attempted - measured).toLocaleString("ru-RU") + ")" : "");
+  if (hasCoverage && attempted === 0) label += " · Нет счётчиков к замеру";
+  if (STATUS.quality !== "full" || !inventoryComplete) statusEl.classList.add("warn");
   const h = new Date(Date.now()+TZ_OFF).getUTCHours();
-  if(age > 2 && h >= 9) { $("#status").classList.add("warn"); $("#status").textContent += " — давно не обновлялось"; }
+  if (age !== null && age > 2 && h >= 9) { statusEl.classList.add("warn"); label += " — объявления давно не обновлялись полностью"; }
+  statusEl.textContent = label;
+  statusEl.title = "Последний сбор со всеми запланированными измерениями: " + (STATUS.last_full ? dtLocal(STATUS.last_full) : "не подтверждён")
+    + ". Отсутствующие измерения не считаются нулевыми.";
   render();
 })();
 </script>
