@@ -156,7 +156,7 @@ select{border:1px solid var(--line);background:var(--surface);border-radius:8px;
 .adnow a{font-weight:600;text-decoration:none;color:var(--ink);display:block;font-size:13px}
 .adnow-meta{display:flex;justify-content:space-between;gap:4px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--ink-2);margin-top:4px}
 .pill2{border-radius:999px;padding:3px 5px;font-size:10px;font-weight:600;white-space:normal;overflow-wrap:anywhere;max-width:100%}
-.pill2.plain,.pill2.vip30{background:#9570C9;color:#171123}
+.pill2.plain,.pill2.vip30{background:#7624E8;color:#fff}
 .pill2.x13{background:#E9C84B;color:#292000}
 .pill2.x13tail{background:#74BD89;color:#102619}
 .pill2.highlight{background:#F1A45B;color:#301a05}
@@ -873,7 +873,7 @@ let VIP_EVENT_INDEX = null, X13_WINDOWS = null;
 function promoPhase(pp,hl,now,vipStart,xStart,bump) {
   const d=vipObservedDay(xStart,now), v=vipObservedDay(vipStart,now);
   const xDay=d>=1&&d<=7?d:null;
-  if(pp&&hl)return {status:"x13",variant:"x13",day_num:xDay};
+  if(pp&&hl)return {status:"x13",variant:"x13",day_num:xDay,crown_day:xDay===null?v:null};
   if(hl)return xDay?{status:"x13",variant:"x13tail",day_num:xDay}:{status:"highlight",variant:"highlight",day_num:null};
   if(pp)return {status:"vip",variant:v>=15&&v<=30?"vip30":"plain",day_num:v};
   if(bump)return {status:"bump",variant:"bump",day_num:null};
@@ -1020,9 +1020,10 @@ function pCurrent(){
 function pBadge(x){
   const lbl=({plain:"VIP",vip30:"VIP 30",x13:"X13",x13tail:"Подсветка",highlight:"Подсветка",bump:"Поднятие"})[x.variant]||"VIP";
   const total=x.variant==="vip30"?30:["x13","x13tail"].includes(x.variant)?7:null;
-  const day=x.day_num?" · день "+x.day_num+(total?" из "+total:""):"";
-  const title=({vip30:"Предполагаемый VIP 30 с 15-го дня наблюдения; продления неотличимы, стоимость не подтверждена",x13:"Предполагаемый X13; корона и подсветка активны, день известен при наблюдавшемся совместном включении",x13tail:"Продолжение предполагаемого X13; корона выключена, подсветка активна",plain:"VIP без подсветки; день наблюдения, оплаченный срок неизвестен",highlight:"Подсветка без установленной связи с X13; отдельная покупка не подтверждена",bump:"Сегодня замечено изменение даты без VIP или подсветки; оплата неизвестна"})[x.variant]||"";
-  return `<span class="pill2 ${x.variant}" title="${title}">${lbl}${day}</span>`;
+  const day=x.day_num?" · день "+x.day_num+(total?" из "+total:""):x.variant==="x13"&&x.crown_day?" · корона: день "+x.crown_day:x.variant==="x13"?" · день ?":"";
+  const crown=["plain","vip30","x13"].includes(x.variant)?"👑 ":"";
+  const title=({vip30:"Предполагаемый VIP 30 с 15-го дня наблюдения; продления неотличимы, стоимость не подтверждена",x13:"Предполагаемый X13; день пакета известен при совместном включении. Если оно не зафиксировано, указан только день наблюдаемой короны, не всего пакета.",x13tail:"Продолжение предполагаемого X13; корона выключена, подсветка активна",plain:"VIP без подсветки; день наблюдения, оплаченный срок неизвестен",highlight:"Подсветка без установленной связи с X13; отдельная покупка не подтверждена",bump:"Сегодня замечено изменение даты без VIP или подсветки; оплата неизвестна"})[x.variant]||"";
+  return `<span class="pill2 ${x.variant}" title="${title}">${crown}${lbl}${day}</span>`;
 }
 function pAdLine(x){
   const a = x.a;
@@ -1103,11 +1104,11 @@ function viewPromo(){
   const fourth = candidates.length ? candidates[0][0] : null;
   const shownAgents = [...cfg.main_agents, ...(fourth ? [fourth] : [])];
   h += `<div class="panel sec"><h2>Сейчас в рекламе <span class="pill" style="font-size:11px">последний обход ${dtLocal(CAT.generated)}</span></h2>
-    <div class="row" style="margin:8px 0">${[{variant:"plain",day_num:1},{variant:"vip30",day_num:16},{variant:"x13",day_num:2},{variant:"x13tail",day_num:5},{variant:"highlight"},{variant:"bump"}].map(pBadge).join(" ")}</div><p class="note" style="margin-top:-4px">Только объявления последнего обхода; поднятия — за день обхода без другой замеченной рекламы. VIP 30 с 15-го дня и X13 — предположения по истории, не подтверждённые покупки. Цвет бейджа показывает фактическую фазу: корона с подсветкой или подсветка после короны.</p><div class="pgrid4">` +
+    <div class="pgrid4">` +
     shownAgents.map(a => { const rows = (groups.get(a)||[]).sort(vipFirst);
-      return `<div class="agentcard"><div class="agenttop"><b>${esc(a)}</b><span class="muted">${promoSummary(rows)}</span></div>${rows.map(pAdLine).join("") || `<div class="muted" style="padding:12px 0">Сейчас активной рекламы нет</div>`}</div>`; }).join("") + `</div>`;
+      return `<div class="agentcard"><div class="agenttop"><b>${esc(a)}</b></div>${rows.map(pAdLine).join("") || `<div class="muted" style="padding:12px 0">Сейчас активной рекламы нет</div>`}</div>`; }).join("") + `</div>`;
   const others = candidates.filter(([a]) => a!==fourth).sort((a,b)=>pOrder(a[0],b[0]));
-  h += `<div class="row sec">${others.length ? others.map(([a,r]) => `<button class="chip" data-pother="${esc(a)}" aria-pressed="${PS.other===a}">${esc(a)} · ${promoSummary(r)}</button>`).join("") : `<span class="muted">Других активных риелторов сейчас нет</span>`}</div>`;
+  h += `<div class="row sec">${others.length ? others.map(([a,r]) => `<button class="chip" data-pother="${esc(a)}" aria-pressed="${PS.other===a}">${esc(a)}</button>`).join("") : `<span class="muted">Других активных риелторов сейчас нет</span>`}</div>`;
   if(PS.other && groups.has(PS.other)) h += `<div class="agentcard sec"><div class="agenttop"><b>${esc(PS.other)}</b><button class="btn" data-pother="">Закрыть</button></div><div class="pgrid2">${groups.get(PS.other).sort(vipFirst).map(pAdLine).join("")}</div></div>`;
   h += `</div>`;
   h += vipProbePanel() + vipEpisodePanel(days);
