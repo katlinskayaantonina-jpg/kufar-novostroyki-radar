@@ -260,6 +260,38 @@ def record_characteristic_changes(state, parsed, emit):
         state[baseline] = new
 
 
+def promo_code(paid_services: dict | None) -> int:
+    """Код продвижения за день: 3 = VIP 30 (polepos без highlight), 2 = VIP в пакете с выделением, 1 = только выделение."""
+    ps = paid_services or {}
+    if ps.get("polepos"):
+        # На публичной странице Kufar badge vip_service подтверждает VIP,
+        # но срок не раскрывается. От X13 отличаем по paid_services.highlight.
+        return 2 if ps.get("highlight") else 3
+    return 1 if ps.get("highlight") else 0
+
+
+def normalize_vip30_promo_day(day: dict, ads_state: dict) -> int:
+    """Перекодировать старые VIP-замеры текущего дня в VIP 30, если выделение сегодня не включалось."""
+    pr = day.setdefault("pr", {})
+    pe = day.setdefault("pe", {})
+    events = day.get("ev") or []
+    moved = 0
+    for aid, state in ads_state.items():
+        if not state.get("pp") or state.get("hl"):
+            continue
+        if any(len(e) > 2 and e[1] == aid and e[2] == "promo_hl" for e in events):
+            continue
+        pr[aid] = max(pr.get(aid, 0), 3)
+        by = pe.get(aid)
+        if isinstance(by, dict) and "2" in by:
+            old = by.pop("2")
+            target = by.setdefault("3", [0, 0])
+            target[0] += old[0]
+            target[1] += old[1]
+            moved += 1
+    return moved
+
+
 def parse_ad(ad: dict) -> dict:
     acc = pe(ad.get("account_parameters"))
     ap = pe(ad.get("ad_parameters"))
@@ -875,7 +907,7 @@ def main() -> int:
                 dv, dp = max(dv, 0), max(dp, 0)
             dkey, hour = bucket_for(prev_m, ts)
             cov[dkey][str(hour)] += 1
-            promo = 2 if s.get("pp") else 1 if s.get("hl") else 0
+            promo = promo_code({"polepos": s.get("pp"), "highlight": s.get("hl")})
             if promo and (dv or dp) and s.get("ls") == run_ts:
                 pe = adds_pe[day_key(ts)].setdefault(aid, {}).setdefault(str(promo), [0, 0])
                 pe[0] += dv
@@ -900,8 +932,10 @@ def main() -> int:
     today_d = days.setdefault(day_key(run_ts), empty_day())
     pr = today_d.setdefault("pr", {})
     for aid, s in ads_state.items():
-        if s.get("ls") == run_ts and (s.get("pp") or s.get("hl")):
-            pr[aid] = max(pr.get(aid, 0), 2 if s.get("pp") else 1)
+        if s.get("ls") == run_ts:
+            code = promo_code({"polepos": s.get("pp"), "highlight": s.get("hl")})
+            if code:
+                pr[aid] = max(pr.get(aid, 0), code)
     for dkey, per_ad in adds_pe.items():
         dpe = days.setdefault(dkey, empty_day()).setdefault("pe", {})
         for aid, by in per_ad.items():
@@ -909,6 +943,9 @@ def main() -> int:
                 cur = dpe.setdefault(aid, {}).setdefault(k, [0, 0])
                 cur[0] += dv
                 cur[1] += dp
+    # Старая версия радара уже записала первые замеры VIP 30 как общий VIP (код 2).
+    # Если сегодня у объявления не было включения выделения, переносим их в отдельный код 3.
+    STATS["vip30_reclassified_today"] = normalize_vip30_promo_day(today_d, ads_state)
     for dkey in set(adds_a) | set(adds_vh) | set(adds_ph) | set(cov):
         d = days.setdefault(dkey, empty_day())
         for aid, (dv, dp) in adds_a[dkey].items():
