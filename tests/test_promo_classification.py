@@ -1,6 +1,7 @@
 """Public Kufar promotion flags do not identify the exact VIP package."""
 import sys
 import unittest
+from unittest.mock import patch, Mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "collector"))
@@ -22,13 +23,36 @@ class PromoClassificationTest(unittest.TestCase):
         self.assertEqual(radar.promo_code(None), 0)
 
     def test_two_known_examples_have_same_public_promotion_flags(self):
-        # Confirmed VIP 30 listing and user-identified X13 listing both expose:
-        # badges=["vip_service"], polepos=true, highlight=false, ribbons=null.
+        # Confirmed VIP 30 and other unknown VIP share public flags; X13 not verified.
         vip30_public = {"polepos": True, "highlight": False}
         x13_public = {"polepos": True, "highlight": False}
         self.assertEqual(radar.promo_code(vip30_public), 2)
         self.assertEqual(radar.promo_code(x13_public), 2)
         self.assertEqual(radar.promo_code(vip30_public), radar.promo_code(x13_public))
+
+    @patch("radar.requests.get")
+    def test_vip_probe_is_independent(self, get):
+        response = Mock()
+        response.json.return_value = {"total": 2, "ads": [
+            {"ad_id": 123, "paid_services": {"polepos": True, "highlight": False}},
+            {"ad_id": 456, "paid_services": {"polepos": True, "highlight": True}},
+        ]}
+        get.return_value = response
+        current = {"123": {"pp": 0}}
+        result = radar.vip_probe_snapshot(current)
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["ads"][0]["main"], 0)
+        self.assertIsNone(result["ads"][1]["main"])
+        self.assertTrue(result["ads"][1]["hl"])
+        self.assertEqual(current, {"123": {"pp": 0}})
+
+    @patch("radar.requests.get")
+    def test_failed_probe_does_not_report_empty_success(self, get):
+        get.side_effect = radar.requests.Timeout()
+        result = radar.vip_probe_snapshot({})
+        self.assertFalse(result["ok"])
+        self.assertNotIn("ads", result)
 
     def test_migrate_old_false_vip30_code_back_to_generic_vip(self):
         days = {

@@ -13,9 +13,13 @@ const { chromium } = require('playwright');
   const classifier = await p.evaluate(() => ({vip:promoType(1,0), vipWithHighlight:promoType(1,1), highlight:promoType(0,1)}));
   out.vip_classifier = classifier;
   if (classifier.vip !== 'vip' || classifier.vipWithHighlight !== 'vip' || classifier.highlight !== 'highlight') errs.push('Generic VIP promotion classifier mismatch');
-  const durationProbe = await p.evaluate(() => { const old = VIP_INTERVALS; VIP_INTERVALS = {probe:[{start:1000,end:1000+3*86400},{start:2000,end:2000+11*86400}]}; const result = {short:!!vip30Interval('probe',1000), long:!!vip30Interval('probe',2000)}; VIP_INTERVALS = old; return result; });
-  out.vip_duration_probe = durationProbe;
-  if (durationProbe.short || !durationProbe.long) errs.push('VIP 30 duration threshold mismatch');
+  const evidenceProbe = await p.evaluate(() => ({
+    plain:vipEvidence(1000,[],false), x13:vipEvidence(1000,[[1000,true]],true),
+    color:vipEvidence(1000,[[1000-86400,true]],true), long:vipObservedDay(1000,1000+11*86400),
+    unknown:vipObservedDay(undefined,1000), falsePrices:pPackages().filter(x=>x.package==="vip30"||x.package==="vip_unknown"&&x.price!==null).length
+  }));
+  out.vip_evidence_probe = evidenceProbe;
+  if(evidenceProbe.plain!=="plain"||evidenceProbe.x13!=="x13"||evidenceProbe.color!=="color"||evidenceProbe.long!==12||evidenceProbe.unknown!==null||evidenceProbe.falsePrices!==0) errs.push("VIP evidence classification mismatch");
   for (const t of ['promo', 'ads', 'employees', 'hours', 'placed', 'organic', 'fast', 'promoted', 'demand']) {
     await p.click(`[data-tab="${t}"]`);
     await p.waitForTimeout(400);

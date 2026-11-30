@@ -35,6 +35,7 @@ TZ = timezone(timedelta(hours=3))  # Минск, без перехода на л
 
 SEARCH_API = "https://cre-api.kufar.by/ads-search/v1/engine/v1/search/rendered-paginated"
 STAT_API = "https://statpoints.kufar.by/v1/statpoints/"
+VIP_API = "https://api.kufar.by/search-api/v2/search/poleposition"
 DISTRICT_CODE = "170"
 COMPLEX_CODE = "315"
 DISTRICT_PARAMS = {"rgn": "7", "cat": "1010", "typ": "sell", "red": DISTRICT_CODE, "sort": "lst.d"}
@@ -264,8 +265,7 @@ def promo_code(paid_services: dict | None) -> int:
     """Код продвижения: 2 = VIP-сервис (точный пакет не определяется), 1 = только выделение."""
     ps = paid_services or {}
     if ps.get("polepos"):
-        # polepos=true и highlight=false встречаются и у VIP 30, и у X13.
-        # Публичные данные Kufar не позволяют достоверно установить пакет.
+        # polepos подтверждает VIP; highlight описывает цвет, не срок покупки.
         return 2
     return 1 if ps.get("highlight") else 0
 
@@ -335,6 +335,38 @@ def parse_ad(ad: dict) -> dict:
         "lat": lat,
         "lon": lon,
     }
+
+
+def vip_probe_snapshot(current: dict) -> dict:
+    """Independent public VIP observation; failure or absence never disables a promotion."""
+    started = now_ts()
+    try:
+        response = requests.get(VIP_API, params={"rgn": "7", "cat": "1010", "typ": "sell",
+                                                "red": DISTRICT_CODE, "size": "100", "lang": "ru"},
+                                headers=H, timeout=(5, 10))
+        response.raise_for_status()
+        data = response.json()
+        ads = data.get("ads")
+        if not isinstance(ads, list):
+            raise ValueError("invalid VIP response")
+        rows = {}
+        for ad in ads:
+            if not isinstance(ad, dict):
+                continue
+            paid = ad.get("paid_services") or {}
+            aid = str(ad.get("ad_id") or ad.get("list_id") or "")
+            if not aid.isdigit() or paid.get("polepos") is not True:
+                continue
+            account = pe(ad.get("account_parameters"))
+            rows[aid] = {"id": aid, "hl": bool(paid.get("highlight")),
+                         "company": str(_v(account, "name") or "")[:160],
+                         "main": int(bool(current[aid].get("pp"))) if aid in current else None}
+        total = data.get("total")
+        complete = isinstance(total, int) and total == len(rows) == len(ads)
+        return {"start": started, "at": now_ts(), "ok": True, "complete": complete,
+                "total": total if isinstance(total, int) else None, "ads": list(rows.values())}
+    except (requests.RequestException, ValueError, TypeError, AttributeError):
+        return {"start": started, "at": now_ts(), "ok": False}
 
 
 # ---------------------------------------------------------------- профили продавцов
@@ -728,6 +760,11 @@ def main() -> int:
     STATS["competitor_ads_now"] = len(current)
     log(f"Объявлений конкурентов в районе сейчас: {len(current)}")
 
+    # Independent positive observations: no changes to core inventory, flags or prices.
+    vip_probe = vip_probe_snapshot(current)
+    STATS["vip_probe_ok"] = int(vip_probe["ok"])
+    STATS["vip_probe_ads"] = len(vip_probe.get("ads", []))
+
     # --- 3. события
     log("Шаг 3: события")
     events: list[list] = []
@@ -928,8 +965,9 @@ def main() -> int:
         days.setdefault(day_key(e[0]), empty_day())["ev"].append(e)
     STATS["publication_days_repaired"] = repair_publication_days(days)
     # реклама за день: 2 = VIP (polepos; точный пакет неизвестен), 1 = выделение; VIP перекрывает выделение.
-    # VIP 30 определяется отдельно по непрерывной длительности в истории событий, а не по одному флагу polepos.
+    # Длительность VIP не идентифицирует купленный пакет; независимый источник хранится отдельно.
     today_d = days.setdefault(day_key(run_ts), empty_day())
+    days.setdefault(day_key(vip_probe["at"]), empty_day()).setdefault("vip_probe", []).append(vip_probe)
     pr = today_d.setdefault("pr", {})
     for aid, s in ads_state.items():
         if s.get("ls") == run_ts:
