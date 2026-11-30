@@ -580,10 +580,11 @@ function fastStart(){
 }
 function isFast(id){ const F = fastStart(), x = F.first.get(id); return x && (x[1] >= F.dpT || x[0] >= F.dvT) ? x : null; }
 function promoType(pp,hl){ return pp ? "vip" : hl ? "highlight" : null; }
-function promoBadges(a){
+function promoBadges(a,id){
   let s = "";
   const type = promoType(a.pp,a.hl);
-  if(type === "vip") s += `<span class="badge on">VIP · пакет не определён</span>`;
+  const current = id ? pCurrent().find(x=>x.ad_id===id) : null;
+  if(type === "vip") s += current?.status==="vip30" ? `<span class="badge on">VIP 30 · по длительности</span>` : `<span class="badge on">VIP · пакет не определён</span>`;
   if(a.hl) s += `<span class="badge on">выделение</span>`;
   if(a.rb) s += `<span class="badge on">ленточка</span>`;
   return s;
@@ -801,9 +802,10 @@ function promoData(days){
   const promoDaily = [], effectDaily = [];
   for(const d of days){
     const D = CUBE.days[d]; if(!D) continue;
-    for(const [id,code] of Object.entries(D.pr||{})){ const ag = pAgent(id); if(!ag || ex.has(ag)) continue; promoDaily.push({ad_id:id, day:d, promo_status: code===3||code===2?"vip":"highlight", agent:ag}); }
+    for(const [id,code] of Object.entries(D.pr||{})){ const ag = pAgent(id); if(!ag || ex.has(ag)) continue; const vip30 = vip30OnDay(id,d); promoDaily.push({ad_id:id, day:d, promo_status: code===3||code===2?(vip30?"vip30":"vip"):"highlight", agent:ag}); }
     for(const [id,by] of Object.entries(D.pe||{})){ const ag = pAgent(id); if(!ag || ex.has(ag)) continue;
-      for(const [k,[v,p]] of Object.entries(by)) effectDaily.push({ad_id:id, day:d, promo_status: k==="3"||k==="2"?"vip":"highlight", agent:ag, views:v, phoneviews:p}); }
+      const vip30 = vip30OnDay(id,d);
+      for(const [k,[v,p]] of Object.entries(by)) effectDaily.push({ad_id:id, day:d, promo_status: k==="3"||k==="2"?(vip30?"vip30":"vip"):"highlight", agent:ag, views:v, phoneviews:p}); }
   }
   return {promoDaily, effectDaily, daySet};
 }
@@ -831,6 +833,7 @@ function pPackages(){
     // Если VIP уже был включён при первом попадании в обход, фиксируем только факт VIP.
     if(a.fv && !vip.some(t => Math.abs(t - a.fv) < 3*3600) && (!vip.length || a.fv < vip[0])) add("vip_unknown", a.fv, !!a.pb4);
     for(const t of vip) add("vip_unknown", t, false);
+    for(const x of mine) if(x.package==="vip_unknown" && vip30Interval(id,x.purchase_ts)) { x.package="vip30"; x.price=+pr.vip30||150; }
     const vipTs = mine.filter(x => x.package==="vip_unknown" || x.package==="vip30").map(x => x.purchase_ts);
     const nearVip = t => vipTs.some(v => Math.abs(t - v) < 2*3600);
     if(!a.fv && a.fh && !hl.some(t => Math.abs(t - a.fh) < 3*3600) && (!hl.length || a.fh < hl[0])) add("express", a.fh, !!a.pb4);
@@ -866,6 +869,39 @@ function promoOnIndex(){
   for(const L of Object.values(PROMO_ON)) L.sort((a,b)=>a[0]-b[0]);
   return PROMO_ON;
 }
+const VIP30_THRESHOLD = 10*86400 + 6*3600; // после 10 дней + запас на интервал обходов
+let VIP_INTERVALS = null;
+function vipIntervalsFor(id){
+  if(VIP_INTERVALS === null){
+    VIP_INTERVALS = {};
+    for(const [key,L] of Object.entries(promoOnIndex())){
+      if(!key.endsWith("|promo_pp")) continue;
+      const aid = key.slice(0,-"|promo_pp".length), intervals = [];
+      let start = null;
+      for(let i=0;i<L.length;i++){
+        const [ts,on] = L[i];
+        if(on){ if(start === null) start = ts; }
+        else if(start !== null){
+          const next = L[i+1];
+          // Короткое выключение менее 3 часов считаем сбоем обхода, а не окончанием услуги.
+          if(next && next[1] && next[0]-ts < 3*3600) continue;
+          intervals.push({start,end:ts}); start = null;
+        }
+      }
+      if(start !== null) intervals.push({start,end:CAT.generated});
+      VIP_INTERVALS[aid] = intervals;
+    }
+  }
+  return VIP_INTERVALS[id] || [];
+}
+function vip30Interval(id,start){
+  const interval = vipIntervalsFor(id).find(x=>x.start===start);
+  return interval && interval.end-interval.start > VIP30_THRESHOLD ? interval : null;
+}
+function vip30OnDay(id,day){
+  const from = Date.parse(day+"T00:00:00+03:00")/1000, to = from+86400;
+  return vipIntervalsFor(id).some(x=>x.end-x.start > VIP30_THRESHOLD && x.start < to && x.end >= from);
+}
 function promoStart(id, status, fallback){
   const L = promoOnIndex()[id+"|"+(status==="highlight"?"promo_hl":"promo_pp")];
   if(!L) return fallback;
@@ -880,8 +916,9 @@ function pCurrent(){
   for(const [id,a] of Object.entries(CAT.ads)){
     if(!a.act || (a.ls||0) < gen - 600 || !(a.pp || a.hl)) continue;
     const ag = pAgent(id); if(!ag || ex.has(ag)) continue;
-    const status = promoType(a.pp,a.hl), first = status==="highlight" ? (a.fh || a.fv) : a.fv;
-    const ts = promoStart(id, status, first);
+    const rawStatus = promoType(a.pp,a.hl), first = rawStatus==="highlight" ? (a.fh || a.fv) : a.fv;
+    const ts = promoStart(id, rawStatus, first);
+    const status = rawStatus==="vip" && ts && vip30Interval(id,ts) ? "vip30" : rawStatus;
     let known = !!ts && !(a.pb4 && ts === first), dayNum = null;
     if(known){ const n = Math.floor((gen - ts)/86400) + 1; if(n >= 1) dayNum = n; else known = false; }
     out.push({ad_id:id, agent:ag, status, day_num:dayNum, known_start:known, a});
@@ -889,8 +926,8 @@ function pCurrent(){
   return out;
 }
 function pBadge(x){
-  const lbl = x.status==="vip" ? (x.a.hl ? "VIP + выделение · пакет не определён" : "VIP · пакет не определён") : "выделение";
-  const day = x.known_start && x.day_num ? `, день ${x.day_num} с момента включения по истории обходов` : " · дата начала не определена";
+  const lbl = x.status==="vip30" ? "VIP 30 · подтверждён по длительности" : x.status==="vip" ? (x.a.hl ? "VIP + выделение · пакет не определён" : "VIP · пакет не определён") : "выделение";
+  const day = x.known_start && x.day_num ? (x.status==="vip30" ? `, день ${x.day_num} из 30` : `, день ${x.day_num} с момента включения по истории обходов`) : " · дата начала не определена";
   return `<span class="pill2 ${x.status}">${lbl}${day}</span>`;
 }
 function pAdLine(x){
@@ -950,10 +987,10 @@ function viewPromo(){
   const days = periodDays(), P = promoData(days), cfg = pcfg();
   const fmt2 = n => n==null ? "—" : n.toLocaleString("ru-RU",{minimumFractionDigits:2, maximumFractionDigits:2});
   // KPI
-  const ids = new Set(P.promoDaily.map(x=>x.ad_id)), vipIds = new Set(P.promoDaily.filter(x=>x.promo_status==="vip").map(x=>x.ad_id)), hiIds = new Set(P.promoDaily.filter(x=>x.promo_status==="highlight").map(x=>x.ad_id));
+  const ids = new Set(P.promoDaily.map(x=>x.ad_id)), vip30Ids = new Set(P.promoDaily.filter(x=>x.promo_status==="vip30").map(x=>x.ad_id)), vipIds = new Set(P.promoDaily.filter(x=>x.promo_status==="vip").map(x=>x.ad_id)), hiIds = new Set(P.promoDaily.filter(x=>x.promo_status==="highlight").map(x=>x.ad_id));
   const views = P.effectDaily.reduce((s,x)=>s+x.views,0), phones = P.effectDaily.reduce((s,x)=>s+x.phoneviews,0);
   let h = `<div class="kpis promo-kpis">
-    ${kpi(fmt(ids.size),"Объявлений в продвижении",`VIP (пакет не определён): ${fmt(vipIds.size)} · выделение: ${fmt(hiIds.size)}`)}
+    ${kpi(fmt(ids.size),"Объявлений в продвижении",`VIP 30 (по длительности): ${fmt(vip30Ids.size)} · VIP (пакет не определён): ${fmt(vipIds.size)} · выделение: ${fmt(hiIds.size)}`)}
     ${kpi(fmt(views),"Просмотры рекламы","VIP и выделение")}
     ${kpi(fmt(phones),"Открытия телефона","на рекламируемых объявлениях")}
     ${kpi(views ? (phones/views*100).toLocaleString("ru-RU",{minimumFractionDigits:1,maximumFractionDigits:1})+"%" : "—","Конверсия в открытие","открытия / просмотры")}
@@ -961,21 +998,22 @@ function viewPromo(){
   // Сейчас в рекламе
   const cur = pCurrent(), groups = new Map();
   for(const x of cur){ if(!groups.has(x.agent)) groups.set(x.agent,[]); groups.get(x.agent).push(x); }
-  const vipRank = {vip:0, highlight:1};
+  const vipRank = {vip30:0, vip:1, highlight:2};
   const vipFirst = (x,y) => (vipRank[x.status]??9) - (vipRank[y.status]??9);
   const fixed = new Set(cfg.main_agents);
   const candidates = [...groups.entries()].filter(([name]) => !fixed.has(name));
   candidates.sort((a,b) => b[1].length-a[1].length ||
+    b[1].filter(x=>x.status==="vip30").length-a[1].filter(x=>x.status==="vip30").length ||
     b[1].filter(x=>x.status==="vip").length-a[1].filter(x=>x.status==="vip").length ||
     a[0].localeCompare(b[0],"ru"));
   const fourth = candidates.length ? candidates[0][0] : null;
   const shownAgents = [...cfg.main_agents, ...(fourth ? [fourth] : [])];
   h += `<div class="panel sec"><h2>Сейчас в рекламе <span class="pill" style="font-size:11px">последний обход ${dtLocal(CAT.generated)}</span></h2>
-    <p class="note" style="margin-top:-4px">Только объявления последнего обхода. Три постоянных сотрудника и четвёртый — по числу активных рекламных объявлений (при равенстве — по наличию VIP).</p><div class="pgrid4">` +
+    <p class="note" style="margin-top:-4px">Только объявления последнего обхода. Три постоянных сотрудника и четвёртый — по числу активных рекламных объявлений (при равенстве — по VIP 30, затем по VIP).</p><div class="pgrid4">` +
     shownAgents.map(a => { const rows = (groups.get(a)||[]).sort(vipFirst);
-      return `<div class="agentcard"><div class="agenttop"><b>${esc(a)}</b><span class="muted">VIP (пакет не определён) ${rows.filter(x=>x.status==="vip").length} · выделение ${rows.filter(x=>x.status==="highlight").length}</span></div>${rows.map(pAdLine).join("") || `<div class="muted" style="padding:12px 0">Сейчас активной рекламы нет</div>`}</div>`; }).join("") + `</div>`;
+      return `<div class="agentcard"><div class="agenttop"><b>${esc(a)}</b><span class="muted">VIP 30 ${rows.filter(x=>x.status==="vip30").length} · VIP (пакет не определён) ${rows.filter(x=>x.status==="vip").length} · выделение ${rows.filter(x=>x.status==="highlight").length}</span></div>${rows.map(pAdLine).join("") || `<div class="muted" style="padding:12px 0">Сейчас активной рекламы нет</div>`}</div>`; }).join("") + `</div>`;
   const others = candidates.filter(([a]) => a!==fourth).sort((a,b)=>pOrder(a[0],b[0]));
-  h += `<div class="row sec">${others.length ? others.map(([a,r]) => `<button class="chip" data-pother="${esc(a)}" aria-pressed="${PS.other===a}">${esc(a)} · VIP (пакет не определён) ${r.filter(x=>x.status==="vip").length} · выделение ${r.filter(x=>x.status==="highlight").length}</button>`).join("") : `<span class="muted">Других активных риелторов сейчас нет</span>`}</div>`;
+  h += `<div class="row sec">${others.length ? others.map(([a,r]) => `<button class="chip" data-pother="${esc(a)}" aria-pressed="${PS.other===a}">${esc(a)} · VIP 30 ${r.filter(x=>x.status==="vip30").length} · VIP (пакет не определён) ${r.filter(x=>x.status==="vip").length} · выделение ${r.filter(x=>x.status==="highlight").length}</button>`).join("") : `<span class="muted">Других активных риелторов сейчас нет</span>`}</div>`;
   if(PS.other && groups.has(PS.other)) h += `<div class="agentcard sec"><div class="agenttop"><b>${esc(PS.other)}</b><button class="btn" data-pother="">Закрыть</button></div><div class="pgrid2">${groups.get(PS.other).sort(vipFirst).map(pAdLine).join("")}</div></div>`;
   h += `</div>`;
   // Результат рекламы — три основных риелтора
@@ -991,7 +1029,7 @@ function viewPromo(){
   const stTable = (status, title) => { const rows = pAggregate(P, status).sort((a,b)=>pOrder(a.agent,b.agent)), lead = pLeader(rows);
     return `<h3 style="margin:14px 0 6px">${title}</h3><div class="tbl-wrap"><table><thead><tr><th>Агент</th><th class="num">Объявл.-дней</th><th class="num">Просмотры</th><th class="num">Открытия тел.</th><th class="num">Просм./день</th><th class="num">Тел./день</th></tr></thead><tbody>${
       rows.length ? rows.map(x => `<tr class="${x.agent===lead?"lead":""}"><td>${esc(x.agent)}${x.agent===lead?' <span class="badge on">Лидер</span>':""}</td><td class="num">${fmt(x.adDays)}</td><td class="num">${fmt(x.views)}</td><td class="num">${fmt(x.phones)}</td><td class="num">${f1x(x.viewsDay)}</td><td class="num">${fmt2(x.phonesDay)}</td></tr>`).join("") : `<tr><td colspan="6" class="muted">Нет рекламы этого типа</td></tr>`}</tbody></table></div>`; };
-  h += `<div class="panel sec"><h2>VIP и выделение</h2><p class="note" style="margin-top:-4px">Открытые данные Kufar подтверждают наличие VIP, но не позволяют отличить VIP 30 от X13. Поэтому все объявления с polepos учитываются как VIP с неопределённым пакетом; «Выделение без VIP» — только дни без VIP.</p>${stTable("vip","VIP · пакет не определён")}${stTable("highlight","Выделение без VIP")}</div>`;
+  h += `<div class="panel sec"><h2>VIP 30, VIP с неопределённым сроком и выделение</h2><p class="note" style="margin-top:-4px">VIP 30 определяется только после непрерывного наблюдения polepos дольше 10 дней с запасом на интервалы обходов. До этого VIP остаётся в категории «пакет не определён». X13 включает VIP на 3 дня, выделение на 7 дней и ежедневные поднятия на 7 дней.</p>${stTable("vip30","VIP 30 · подтверждён по длительности")}${stTable("vip","VIP · пакет не определён")}${stTable("highlight","Выделение без VIP")}</div>`;
   // Динамика
   const T = pTrend(P, days);
   h += `<div class="panel sec"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><h2>Динамика рекламы</h2>
@@ -1001,7 +1039,7 @@ function viewPromo(){
   const eff = pEfficiency(P, days).sort((a,b)=>pOrder(a.agent,b.agent));
   const q = eff.filter(x=>x.qualified && x.rubPhone!=null).sort((a,b)=>a.rubPhone-b.rubPhone), lead = q[0];
   const maxQ = Math.max(.001, ...q.map(x=>x.rubPhone));
-  h += `<div class="panel sec"><h2>Эффективность покупок рекламы</h2><p class="note" style="margin-top:-4px">Учитываются пакеты, купленные внутри выбранного периода. В рейтинг цены результата входят агенты с ${cfg.min_packages_for_efficiency}+ пакетами. Цены: VIP 30 ${cfg.prices.vip30} руб. (учитывается только при достоверном определении пакета); Турбо ${cfg.prices.turbo} руб., Экспресс ${cfg.prices.express} руб., поднятие ${cfg.prices.bump} руб. VIP с неопределённым пакетом не включается в сумму расходов и рейтинг эффективности.</p>
+  h += `<div class="panel sec"><h2>Эффективность покупок рекламы</h2><p class="note" style="margin-top:-4px">Учитываются пакеты, купленные внутри выбранного периода. В рейтинг цены результата входят агенты с ${cfg.min_packages_for_efficiency}+ пакетами. Цены: VIP 30 ${cfg.prices.vip30} руб. (учитывается только при достоверном определении пакета); Турбо ${cfg.prices.turbo} руб., Экспресс ${cfg.prices.express} руб., поднятие ${cfg.prices.bump} руб. VIP с неопределённым пакетом не включается в сумму расходов и рейтинг эффективности. VIP 30 определяется по непрерывной активности более 10 дней; повторная покупка до отключения услуги может быть неотличима от одного пакета.</p>
     <div class="grid2"><div class="callout"><div class="muted" style="font-size:12px;text-transform:uppercase;letter-spacing:.08em">Лидер по цене результата</div><div style="font-size:22px;font-weight:700;margin:6px 0">${lead?esc(lead.agent):"Недостаточно данных"}</div><div class="bignum">${lead?fmt2(lead.rubPhone)+" руб.":"—"}</div><div class="muted">за одно открытие телефона · меньше — лучше</div></div>
     <div><h3 style="margin:0 0 8px">Цена открытия телефона</h3>${q.length ? q.slice(0,8).map(x => `<div class="hbar"><span>${esc(x.agent)}</span><div class="track"><div style="width:${Math.max(3,x.rubPhone/maxQ*100)}%"></div></div><b>${fmt2(x.rubPhone)} руб.</b></div>`).join("") : `<p class="muted">Нет данных за период</p>`}</div></div>
     <div class="tbl-wrap sec"><table><thead><tr><th>Агент</th><th class="num">VIP (пакет не определён)</th><th class="num">VIP 30</th><th class="num">Турбо</th><th class="num">Экспресс</th><th class="num">Поднятия</th><th class="num">Оплачено</th><th class="num">Отработано</th><th class="num">Просмотры</th><th class="num">Открытия</th><th class="num">Просм./руб.</th><th class="num">Руб./открытие</th></tr></thead><tbody>${
@@ -1047,7 +1085,7 @@ function openAd(id){
     ${esc(a.r||"?")} комн. · ${fmt1(a.a)} м² · этаж ${esc(a.fl||"?")}/${esc(a.ft||"?")} · ${fmt(eur(a))} € · ${eur(a)&&a.a?fmt(eur(a)/a.a)+" €/м²":""}<br>
     ${a.yb?`Год постройки: ${esc(a.yb)}<br>`:""}Размещено: ${dtLocal(a.lt0||a.lt)} · последнее поднятие: ${dtLocal(a.lt)} · всего просмотров: ${fmt(a.v)} · открытий номера: ${fmt(a.p)}<br>
     ${firstLine}${crossed ? " Замер сделан после полуночи. Распределение этого прироста по суткам оценочное." : ""}<br>
-    ${promoBadges(a)} ${a.act?"":"<b>Снято с публикации</b>"}</p>
+    ${promoBadges(a,id)} ${a.act?"":"<b>Снято с публикации</b>"}</p>
     <p><a href="https://re.kufar.by/vi/${esc(id)}" target="_blank" rel="noopener noreferrer">Открыть на Kufar ↗</a></p>
     ${!CAT.ads[id] ? `<p class="note">Снятое объявление сохранено в архиве быстрых стартов. Дневная история старше срока хранения основного отчёта может быть недоступна.</p>` : ""}<h2>Просмотры по дням</h2>${barChart(series.map(x=>x[1][0]), lab, "bar-v")}
     <h2>Открытия номера по дням</h2>${barChart(series.map(x=>x[1][1]), lab, "bar-p")}
