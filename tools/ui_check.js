@@ -18,15 +18,20 @@ const { chromium } = require('playwright');
     const ev=[[s,"a","promo_hl","",1],[s,"a","promo_pp","",1],[s+3*d,"a","promo_pp",1,""]];
     const w=x13WindowsFrom(ev)[0];
     const sample=(pp,hl,day,v,x,bump=false)=>promoPhase(pp,hl,s+(day-1)*d,v,x,bump)?.variant;
+    const badgeText=x=>pBadge(x).replace(/<[^>]*>/g,"").replace(/\\s+/g," ").trim();
+    const day15State=promoPhase(true,false,s+14*d,s,null,false);
+    const day30State=promoPhase(true,false,s+29*d,s,null,false);
     return {plain:sample(true,false,1,s,null),day14:sample(true,false,14,s,null),
       day15:sample(true,false,15,s,null),day31:sample(true,false,31,s,null),
+      day14Badge:badgeText(promoPhase(true,false,s+13*d,s,null,false)),
+      day15Badge:badgeText(day15State),day30Badge:badgeText(day30State),
       x13:sample(true,true,2,s,w.start),tail:sample(false,true,5,null,w.start),
       highlight:sample(false,true,5,null,undefined),bump:sample(false,false,1,null,null,true),
       expired:sample(false,true,8,null,w.start),phaseDay:promoPhase(false,true,s+4*d,null,w.start,false).day_num,
       falsePrices:pPackages().filter(x=>x.package==="vip30"||x.package.endsWith("_unknown")&&x.price!==null).length};
   });
   out.vip_evidence_probe = evidenceProbe;
-  const expected={plain:"plain",day14:"plain",day15:"vip30",day31:"plain",x13:"x13",tail:"x13tail",highlight:"highlight",bump:"bump",expired:"highlight",phaseDay:5,falsePrices:0};
+  const expected={plain:"plain",day14:"plain",day15:"vip30",day31:"plain",day14Badge:"👑 VIP · день 14",day15Badge:"👑 VIP 30 · 16 из 30",day30Badge:"👑 VIP 30 · 30 из 30",x13:"x13",tail:"x13tail",highlight:"highlight",bump:"bump",expired:"highlight",phaseDay:5,falsePrices:0};
   if(Object.keys(expected).some(k=>evidenceProbe[k]!==expected[k]))errs.push("Promotion phase regression: "+JSON.stringify(evidenceProbe));
   for (const t of ['promo', 'ads', 'employees', 'hours', 'placed', 'organic', 'fast', 'promoted', 'demand']) {
     await p.click(`[data-tab="${t}"]`);
