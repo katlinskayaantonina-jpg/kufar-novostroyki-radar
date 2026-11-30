@@ -32,6 +32,7 @@ jobs:
           from kv import KV, clean_token
           kv = KV()
           tok = clean_token(os.environ["CLOUDFLARE_API_TOKEN"])
+          print(f"::add-mask::{tok}")
           key = os.environ.get("RADAR_KEY", "").strip()
           if not key:
               sys.exit("Нет ключа доступа к дашборду (RADAR_KEY)")
