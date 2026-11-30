@@ -1,0 +1,33 @@
+name: counter-gap-private-audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["tools/counter_gap_private_audit.py", ".github/workflows/counter-gap-private-audit.yml"]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests cryptography
+      - name: Offline regression test
+        run: python tools/counter_gap_private_audit.py --self-test
+      - name: Read-only encrypted audit
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          RADAR_KEY: ${{ secrets.RADAR_KEY }}
+        run: python tools/counter_gap_private_audit.py
+      - name: Upload encrypted report only
+        uses: actions/upload-artifact@v4
+        with:
+          name: counter-gap-private-report
+          path: out-counter-gap/report.enc
+          retention-days: 1
+          if-no-files-found: error
