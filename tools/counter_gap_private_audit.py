@@ -48,6 +48,9 @@ def main():
     if not runs or runs[-1] != now:
         raise RuntimeError("Cube and status are from different runs")
     raw = kv.get_json("raw:" + day, []) or []
+    catalog = kv.get_json("catalog") or {}
+    if catalog.get("generated") != now:
+        raise RuntimeError("Catalog and status are from different runs")
     after = kv.get_json("status") or {}
     if after.get("last_run") != now:
         raise RuntimeError("Collection completed during audit; do not compare inconsistent data")
@@ -127,7 +130,7 @@ def main():
           "latest_missing_no_success_today":len(missing-set.union(set(),*(windows[t] for t in runs[:-1]))),
           "outside_stable_cohort":len(missing-stable)})
     out("PERSISTENT_PROFILE",summary(persistent))
-    report = detailed_report(active, state.get("profiles", {}), now, missing, actual, persistent, windows, selected, stable, before)
+    report = detailed_report(active, state.get("profiles", {}), catalog.get("companies", {}), now, missing, actual, persistent, windows, selected, stable, before)
     secret = os.environ.get("RADAR_KEY", "").strip()
     if not secret:
         raise RuntimeError("Missing encryption key")
@@ -141,7 +144,7 @@ def main():
     out("PRIVATE_REPORT", {"encrypted": True, "profiles": len(report["profiles"]), "missing": len(report["ads"])})
     out("ANONYMOUS_PROFILE_COUNTS", [{"group": i+1, **{k: row[k] for k in ("missing", "measured", "attempted", "never_measured", "persistent")}} for i,row in enumerate(report["profiles"])])
 
-def detailed_report(active, profiles, now, missing, actual, persistent, windows, selected, stable, status):
+def detailed_report(active, profiles, companies, now, missing, actual, persistent, windows, selected, stable, status):
     if missing & actual or not (missing | actual) <= active.keys():
         raise RuntimeError("Invalid sample sets")
     def group(s):
@@ -149,7 +152,7 @@ def detailed_report(active, profiles, now, missing, actual, persistent, windows,
     def identity(s):
         c, pid = group(s)
         p = profiles.get(pid) or {}
-        return {"company_code": c, "profile_id": pid, "name": p.get("name") or s.get("cn") or "Не определён"}
+        return {"company_code": c, "company": companies.get(c) or c, "profile_id": pid, "name": p.get("name") or s.get("cn") or "Не определён"}
     def date(ts):
         return datetime.fromtimestamp(ts, TZ).isoformat() if ts else None
     good_by = Counter(group(active[a]) for a in actual)
@@ -183,8 +186,8 @@ def detailed_report(active, profiles, now, missing, actual, persistent, windows,
 
 def self_test():
     a = {"1": {"c":"x","pid":"p","m":0}, "2":{"c":"x","pid":"p","m":1}, "3":{"c":"y","pid":"q","m":2}}
-    r = detailed_report(a, {"p":{"name":"PRIVATE_TEST"}}, 100, {"1"}, {"2","3"}, {"1"}, {100:{"2","3"}}, [100], {"1","2"}, {})
-    assert r["profiles"][0]["name"] == "PRIVATE_TEST"
+    r = detailed_report(a, {"p":{"name":"PRIVATE_TEST"}}, {"x":"TEST_COMPANY"}, 100, {"1"}, {"2","3"}, {"1"}, {100:{"2","3"}}, [100], {"1","2"}, {})
+    assert r["profiles"][0]["name"] == "PRIVATE_TEST" and r["profiles"][0]["company"] == "TEST_COMPANY"
     assert r["profiles"][0]["attempted"] == 2 and r["profiles"][0]["missing_pct"] == 50
     assert r["ads"][0]["last_success"] is None and r["ads"][0]["persistent"]
     assert r["ads"][0]["observations_today"][0]["successful"] is False
