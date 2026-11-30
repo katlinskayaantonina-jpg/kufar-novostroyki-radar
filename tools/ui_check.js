@@ -18,7 +18,7 @@ const { chromium } = require('playwright');
     const ev=[[s,"a","promo_hl","",1],[s,"a","promo_pp","",1],[s+3*d,"a","promo_pp",1,""]];
     const w=x13WindowsFrom(ev)[0];
     const sample=(pp,hl,day,v,x,bump=false)=>promoPhase(pp,hl,s+(day-1)*d,v,x,bump)?.variant;
-    const badgeText=x=>pBadge(x).replace(/<[^>]*>/g,"").replace(/\\s+/g," ").trim();
+    const badgeText=x=>pBadge(x).replace(/<[^>]*>/g,"").replace(/\s+/g," ").trim();
     const day15State=promoPhase(true,false,s+14*d,s,null,false);
     const day30State=promoPhase(true,false,s+29*d,s,null,false);
     return {plain:sample(true,false,1,s,null),day14:sample(true,false,14,s,null),
