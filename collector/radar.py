@@ -927,7 +927,8 @@ def main() -> int:
     for e in events:
         days.setdefault(day_key(e[0]), empty_day())["ev"].append(e)
     STATS["publication_days_repaired"] = repair_publication_days(days)
-    # реклама за день: 2 = VIP (polepos), 1 = выделение; VIP перекрывает выделение
+    # реклама за день: 2 = VIP (polepos; точный пакет неизвестен), 1 = выделение; VIP перекрывает выделение.
+    # VIP 30 определяется отдельно по непрерывной длительности в истории событий, а не по одному флагу polepos.
     today_d = days.setdefault(day_key(run_ts), empty_day())
     pr = today_d.setdefault("pr", {})
     for aid, s in ads_state.items():
