@@ -979,7 +979,7 @@ function vipEpisodeEvidence(id,start){
   const L=promoOnIndex()[id+"|promo_hl"]||[];
   if(x13Windows(id).some(w=>Math.abs(w.start-start)<=1800))return "X13?";
   const before=L.filter(([ts])=>ts<=start).at(-1);
-  return before?(before[1]?"VIP + цвет":"VIP без цвета"):"VIP · цвет в начале неизвестен";
+  return before?(before[1]?"X13 (предп.)":"VIP без подсветки"):"VIP · подсветка в начале неизвестна";
 }
 function vipEpisodes(days){
   const daySet=new Set(days),ex=new Set(pcfg().excluded_agents),out=[];
@@ -990,7 +990,7 @@ function vipEpisodes(days){
       if(!daySet.has(dayOfTs(v.start)))continue;
       const raises=(vipEventIndex()[id]||[]).filter(e=>e[2]==="raise"&&e[0]>=v.start&&e[0]<=v.start+7*86400).length;
       const evidence=vipEpisodeEvidence(id,v.start);
-      out.push({...v,id,agent,evidence:evidence==="VIP без цвета"?completedVipLabel(v):evidence,raises});
+      out.push({...v,id,agent,evidence:evidence==="VIP без подсветки"?completedVipLabel(v):evidence,raises});
     }
   }
   return out.sort((a,b)=>b.start-a.start);
@@ -998,7 +998,7 @@ function vipEpisodes(days){
 function vipEpisodePanel(days){
   const rows=vipEpisodes(days);
   const x13=rows.filter(x=>x.evidence==="X13?").length;
-  return '<div class="panel sec"><h2>Наблюдаемые включения VIP · '+fmt(rows.length)+'</h2><p class="note">X13? — VIP и цвет включились в пределах 30 минут. VIP с числом и вопросом — оценка завершённого периода. Таких эпизодов: '+fmt(x13)+'. Это гипотеза, не подтверждённая покупка. Длительность — между наблюдениями, не срок оплаченной услуги. Поднятия — события за первые 7 суток, если история уже накоплена.</p><div class="tbl-wrap"><table><thead><tr><th>Агент</th><th>Объявление</th><th>Признаки</th><th>Первое включение</th><th>Конец / последнее наблюдение</th><th class="num">Суток</th><th class="num">Поднятия</th></tr></thead><tbody>'+
+  return '<div class="panel sec"><h2>Наблюдаемые включения VIP · '+fmt(rows.length)+'</h2><p class="note">X13? — корона и подсветка включились в пределах 30 минут. VIP с числом и вопросом — оценка завершённого периода. Таких эпизодов: '+fmt(x13)+'. Это гипотеза, не подтверждённая покупка. Длительность — между наблюдениями, не срок оплаченной услуги. Поднятия — события за первые 7 суток, если история уже накоплена.</p><div class="tbl-wrap"><table><thead><tr><th>Агент</th><th>Объявление</th><th>Признаки</th><th>Первое включение</th><th>Конец / последнее наблюдение</th><th class="num">Суток</th><th class="num">Поднятия</th></tr></thead><tbody>'+
     (rows.length?rows.slice(0,200).map(x=>'<tr><td>'+esc(x.agent)+'</td><td><a href="https://re.kufar.by/vi/'+esc(x.id)+'" target="_blank" rel="noopener noreferrer">'+esc(x.id)+'</a></td><td>'+esc(x.evidence)+'</td><td>'+dtLocal(x.start)+'</td><td>'+dtLocal(x.end)+(x.open?' · активен':x.uncertain?' · неизвестно':' · выключен')+'</td><td class="num">'+f1x((x.end-x.start)/86400)+'</td><td class="num">'+x.raises+'</td></tr>').join(""):'<tr><td colspan="7" class="muted">Нет наблюдаемых включений за период</td></tr>')+
     '</tbody></table></div>'+(rows.length>200?'<p class="note">Показаны 200 последних включений.</p>':'')+'</div>';
 }
@@ -1007,7 +1007,7 @@ function vipProbePanel(){
   if(!probe)return '<div class="panel sec"><h2>Отдельная VIP-выдача Куфара</h2><p class="note">Первый замер ещё не получен. Основная история остаётся доступной.</p></div>';
   if(!probe.ok)return '<div class="panel sec"><h2>Отдельная VIP-выдача Куфара</h2><p class="note">Последний запрос '+dtLocal(probe.at)+' не удался. Отсутствие результата не означает отключение VIP.</p></div>';
   const rows=(probe.ads||[]).filter(x=>S.company==="all"||promoCompanyOk(x.id));
-  return '<div class="panel sec"><h2>Отдельная VIP-выдача Куфара · '+fmt(rows.length)+'</h2><p class="note">Замер '+dtLocal(probe.at)+' · '+(probe.complete?'получен полный ответ':'ответ может быть неполным')+'. VIP без цвета: '+rows.filter(x=>!x.hl).length+'; VIP + цвет: '+rows.filter(x=>x.hl).length+'. Вне основного списка компаний — отдельно, без изменения основной статистики.</p><div class="tbl-wrap"><table><thead><tr><th>Объявление</th><th>Компания</th><th>Цвет</th><th>Основной обход</th></tr></thead><tbody>'+
+  return '<div class="panel sec"><h2>Отдельная VIP-выдача Куфара · '+fmt(rows.length)+'</h2><p class="note">Замер '+dtLocal(probe.at)+' · '+(probe.complete?'получен полный ответ':'ответ может быть неполным')+'. VIP без подсветки: '+rows.filter(x=>!x.hl).length+'; X13 (предп.): '+rows.filter(x=>x.hl).length+'. Вне основного списка компаний — отдельно, без изменения основной статистики.</p><div class="tbl-wrap"><table><thead><tr><th>Объявление</th><th>Компания</th><th>Подсветка</th><th>Основной обход</th></tr></thead><tbody>'+
     (rows.length?rows.map(x=>'<tr><td><a href="https://re.kufar.by/vi/'+esc(x.id)+'" target="_blank" rel="noopener noreferrer">'+esc(x.id)+'</a></td><td>'+esc(x.company||"—")+'</td><td>'+(x.hl?"Да":"Нет")+'</td><td>'+(x.main===null?'Не попало в выборку':x.main===1?'VIP':'Без VIP')+'</td></tr>').join(""):'<tr><td colspan="4" class="muted">VIP не обнаружены в этом ответе</td></tr>')+
     '</tbody></table></div></div>';
 }

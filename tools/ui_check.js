@@ -31,6 +31,17 @@ const { chromium } = require('playwright');
       falsePrices:pPackages().filter(x=>x.package==="vip30"||x.package.endsWith("_unknown")&&x.price!==null).length};
   });
   out.vip_evidence_probe = evidenceProbe;
+  const promoLabelProbe = await p.evaluate(() => {
+    const source = document.documentElement.innerHTML;
+    return {
+      oldVipColor: source.includes("VIP + цвет") || source.includes("VIP и цвет") || source.includes("VIP без цвета"),
+      x13Label: source.includes("X13 (предп.)"),
+      highlightHeader: source.includes("<th>Подсветка</th>"),
+      crownAndHighlight: source.includes("корона и подсветка")
+    };
+  });
+  out.promo_label_probe = promoLabelProbe;
+  if (promoLabelProbe.oldVipColor || !promoLabelProbe.x13Label || !promoLabelProbe.highlightHeader || !promoLabelProbe.crownAndHighlight) errs.push("Promotion label regression: " + JSON.stringify(promoLabelProbe));
   const expected={plain:"plain",day14:"plain",day15:"vip30",day31:"plain",day14Badge:"👑 VIP · день 14",day15Badge:"👑 VIP 30 · 16 из 30",day30Badge:"👑 VIP 30 · 30 из 30",x13:"x13",tail:"x13tail",highlight:"highlight",bump:"bump",expired:"highlight",phaseDay:5,falsePrices:0};
   if(Object.keys(expected).some(k=>evidenceProbe[k]!==expected[k]))errs.push("Promotion phase regression: "+JSON.stringify(evidenceProbe));
   for (const t of ['promo', 'ads', 'employees', 'hours', 'placed', 'organic', 'fast', 'promoted', 'demand']) {
