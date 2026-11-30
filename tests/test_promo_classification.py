@@ -1,4 +1,4 @@
-"""VIP 30 vs bundled VIP/highlight detection; no network or KV writes."""
+"""Public Kufar promotion flags do not identify the exact VIP package."""
 import sys
 import unittest
 from pathlib import Path
@@ -8,10 +8,10 @@ import radar
 
 
 class PromoClassificationTest(unittest.TestCase):
-    def test_vip30_is_polepos_without_highlight(self):
-        self.assertEqual(radar.promo_code({"polepos": True, "highlight": False}), 3)
+    def test_polepos_without_highlight_is_generic_vip(self):
+        self.assertEqual(radar.promo_code({"polepos": True, "highlight": False}), 2)
 
-    def test_x13_bundle_is_vip_with_highlight(self):
+    def test_polepos_with_highlight_is_still_generic_vip(self):
         self.assertEqual(radar.promo_code({"polepos": True, "highlight": True}), 2)
 
     def test_highlight_without_vip(self):
@@ -21,51 +21,47 @@ class PromoClassificationTest(unittest.TestCase):
         self.assertEqual(radar.promo_code({}), 0)
         self.assertEqual(radar.promo_code(None), 0)
 
-    def test_public_listing_shape_matches_vip30(self):
-        # Kufar public page: badges=["vip_service"], paid_services.polepos=true.
-        # The X13 comparison has polepos=true AND highlight=true.
-        parsed = radar.parse_ad({
-            "paid_services": {"polepos": True, "highlight": False},
-        })
-        self.assertEqual((parsed["pp"], parsed["hl"]), (1, 0))
-        self.assertEqual(
-            radar.promo_code({"polepos": bool(parsed["pp"]), "highlight": bool(parsed["hl"])}),
-            3,
-        )
+    def test_two_known_examples_have_same_public_promotion_flags(self):
+        # Confirmed VIP 30 listing and user-identified X13 listing both expose:
+        # badges=["vip_service"], polepos=true, highlight=false, ribbons=null.
+        vip30_public = {"polepos": True, "highlight": False}
+        x13_public = {"polepos": True, "highlight": False}
+        self.assertEqual(radar.promo_code(vip30_public), 2)
+        self.assertEqual(radar.promo_code(x13_public), 2)
+        self.assertEqual(radar.promo_code(vip30_public), radar.promo_code(x13_public))
 
-    def test_reclassify_old_same_day_vip_metrics_only_without_highlight_event(self):
-        day = {
-            "pr": {"12345": 2},
-            "pe": {"12345": {"2": [13, 1]}},
-            "ev": [],
+    def test_migrate_old_false_vip30_code_back_to_generic_vip(self):
+        days = {
+            "2026-11-30": {
+                "pr": {"12345": 3},
+                "pe": {"12345": {"2": [2, 0], "3": [13, 1]}},
+                "ev": [],
+            },
+            "2026-11-29": {
+                "pr": {"67890": 3},
+                "pe": {"67890": {"3": [7, 2]}},
+                "ev": [],
+            },
         }
-        moved = radar.normalize_vip30_promo_day(
-            day, {"12345": {"pp": 1, "hl": 0}},
-        )
-        self.assertEqual(moved, 1)
-        self.assertEqual(day["pr"]["12345"], 3)
-        self.assertEqual(day["pe"]["12345"], {"3": [13, 1]})
+        moved = radar.normalize_vip_package_codes(days)
+        self.assertEqual(moved, 4)
+        self.assertEqual(days["2026-11-30"]["pr"]["12345"], 2)
+        self.assertEqual(days["2026-11-30"]["pe"]["12345"], {"2": [15, 1]})
+        self.assertEqual(days["2026-11-29"]["pr"]["67890"], 2)
+        self.assertEqual(days["2026-11-29"]["pe"]["67890"], {"2": [7, 2]})
 
-    def test_do_not_reclassify_when_highlight_changed_today(self):
-        day = {
-            "pr": {"12345": 2},
-            "pe": {"12345": {"2": [13, 1]}},
-            "ev": [[100, "12345", "promo_hl", "0", "1"]],
+    def test_migration_leaves_other_promo_codes_unchanged(self):
+        days = {
+            "2026-11-30": {
+                "pr": {"12345": 1, "67890": 2},
+                "pe": {"12345": {"1": [3, 0]}, "67890": {"2": [5, 1]}},
+                "ev": [],
+            }
         }
-        moved = radar.normalize_vip30_promo_day(
-            day, {"12345": {"pp": 1, "hl": 0}},
-        )
+        moved = radar.normalize_vip_package_codes(days)
         self.assertEqual(moved, 0)
-        self.assertEqual(day["pr"]["12345"], 2)
-        self.assertEqual(day["pe"]["12345"], {"2": [13, 1]})
-
-    def test_do_not_reclassify_when_highlight_is_active(self):
-        day = {"pr": {}, "pe": {}, "ev": []}
-        moved = radar.normalize_vip30_promo_day(
-            day, {"12345": {"pp": 1, "hl": 1}},
-        )
-        self.assertEqual(moved, 0)
-        self.assertNotIn("12345", day["pr"])
+        self.assertEqual(days["2026-11-30"]["pr"], {"12345": 1, "67890": 2})
+        self.assertEqual(days["2026-11-30"]["pe"]["67890"], {"2": [5, 1]})
 
 
 if __name__ == "__main__":
