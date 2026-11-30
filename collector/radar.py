@@ -261,31 +261,30 @@ def record_characteristic_changes(state, parsed, emit):
 
 
 def promo_code(paid_services: dict | None) -> int:
-    """Код продвижения за день: 3 = VIP 30 (polepos без highlight), 2 = VIP в пакете с выделением, 1 = только выделение."""
+    """Код продвижения: 2 = VIP-сервис (точный пакет не определяется), 1 = только выделение."""
     ps = paid_services or {}
     if ps.get("polepos"):
-        # На публичной странице Kufar badge vip_service подтверждает VIP,
-        # но срок не раскрывается. От X13 отличаем по paid_services.highlight.
-        return 2 if ps.get("highlight") else 3
+        # polepos=true и highlight=false встречаются и у VIP 30, и у X13.
+        # Публичные данные Kufar не позволяют достоверно установить пакет.
+        return 2
     return 1 if ps.get("highlight") else 0
 
 
-def normalize_vip30_promo_day(day: dict, ads_state: dict) -> int:
-    """Перекодировать старые VIP-замеры текущего дня в VIP 30, если выделение сегодня не включалось."""
-    pr = day.setdefault("pr", {})
-    pe = day.setdefault("pe", {})
-    events = day.get("ev") or []
+def normalize_vip_package_codes(days: dict) -> int:
+    """Свести ошибочно выделенный код 3 обратно к общему VIP: пакет по нему не определяется."""
     moved = 0
-    for aid, state in ads_state.items():
-        if not state.get("pp") or state.get("hl"):
-            continue
-        if any(len(e) > 2 and e[1] == aid and e[2] == "promo_hl" for e in events):
-            continue
-        pr[aid] = max(pr.get(aid, 0), 3)
-        by = pe.get(aid)
-        if isinstance(by, dict) and "2" in by:
-            old = by.pop("2")
-            target = by.setdefault("3", [0, 0])
+    for day in days.values():
+        pr = day.get("pr") or {}
+        pe = day.get("pe") or {}
+        for aid, code in list(pr.items()):
+            if code == 3:
+                pr[aid] = 2
+                moved += 1
+        for aid, by in list(pe.items()):
+            if not isinstance(by, dict) or "3" not in by:
+                continue
+            old = by.pop("3")
+            target = by.setdefault("2", [0, 0])
             target[0] += old[0]
             target[1] += old[1]
             moved += 1
@@ -943,9 +942,9 @@ def main() -> int:
                 cur = dpe.setdefault(aid, {}).setdefault(k, [0, 0])
                 cur[0] += dv
                 cur[1] += dp
-    # Старая версия радара уже записала первые замеры VIP 30 как общий VIP (код 2).
-    # Если сегодня у объявления не было включения выделения, переносим их в отдельный код 3.
-    STATS["vip30_reclassified_today"] = normalize_vip30_promo_day(today_d, ads_state)
+    # Открытые поля Kufar не различают VIP 30 и X13. Возвращаем прежние записи
+    # ошибочного кода 3 в общий VIP (код 2), не приписывая им цену/срок конкретного пакета.
+    STATS["vip_package_codes_normalized"] = normalize_vip_package_codes(days)
     for dkey in set(adds_a) | set(adds_vh) | set(adds_ph) | set(cov):
         d = days.setdefault(dkey, empty_day())
         for aid, (dv, dp) in adds_a[dkey].items():
