@@ -143,6 +143,13 @@ select{border:1px solid var(--line);background:var(--surface);border-radius:8px;
 
 .pgrid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .pgrid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.promo-more{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+.promo-more-toggle{display:flex;width:100%;align-items:center;justify-content:center;gap:8px;cursor:pointer;background:var(--surface-2);color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:9px 12px;font:inherit;font-weight:600}
+.promo-more-toggle:hover{background:var(--accent-soft)}
+.promo-more-toggle .chevron{display:inline-block;font-size:16px;line-height:1;transition:transform .15s}
+.promo-more-toggle[aria-expanded="true"] .chevron{transform:rotate(180deg)}
+.promo-more-grid{margin-top:10px}
+.promo-more-grid[hidden]{display:none}
 .promo-kpis{gap:8px;margin-bottom:8px}
 .promo-kpis .kpi{padding:5px 10px;height:76px;overflow:hidden;box-sizing:border-box}
 .promo-kpis .kpi .v{font-size:23px;line-height:1.15}
@@ -787,7 +794,7 @@ function viewTop(A, mode){
 
 // ---------- Продвижение (логика Kufar Promo Intelligence)
 const P_COLORS = ['#2563eb','#e76f51','#2a9d8f','#7c3aed','#d97706','#db2777','#0891b2','#65a30d','#dc2626','#475569','#9333ea','#0f766e'];
-const PS = { metric:"phoneviews", hidden:new Set(), agent:"Все", other:null };
+const PS = { metric:"phoneviews", hidden:new Set(), agent:"Все", otherOpen:false };
 function pcfg(){
   const raw = CAT.promo || {};
   return {...raw,
@@ -1112,8 +1119,11 @@ function viewPromo(){
     shownAgents.map(a => { const rows = (groups.get(a)||[]).sort(vipFirst);
       return `<div class="agentcard"><div class="agenttop"><b>${esc(a)}</b></div>${rows.map(pAdLine).join("") || `<div class="muted" style="padding:12px 0">Сейчас активной рекламы нет</div>`}</div>`; }).join("") + `</div>`;
   const others = candidates.filter(([a]) => a!==fourth).sort((a,b)=>pOrder(a[0],b[0]));
-  h += `<div class="row sec">${others.length ? others.map(([a,r]) => `<button class="chip" data-pother="${esc(a)}" aria-pressed="${PS.other===a}">${esc(a)}</button>`).join("") : `<span class="muted">Других активных риелторов сейчас нет</span>`}</div>`;
-  if(PS.other && groups.has(PS.other)) h += `<div class="agentcard sec"><div class="agenttop"><b>${esc(PS.other)}</b><button class="btn" data-pother="">Закрыть</button></div><div class="pgrid2">${groups.get(PS.other).sort(vipFirst).map(pAdLine).join("")}</div></div>`;
+  if(others.length){
+    h += `<div class="promo-more"><button type="button" class="promo-more-toggle" data-pmore aria-expanded="${PS.otherOpen}" aria-controls="promoMoreGrid"><span class="chevron" aria-hidden="true">⌄</span>${PS.otherOpen?"Свернуть остальных риелторов":"Показать остальных риелторов"} (${others.length})</button>
+    <div id="promoMoreGrid" class="pgrid4 promo-more-grid" ${PS.otherOpen?"":"hidden"}>`+
+      others.map(([a,rows])=>`<div class="agentcard"><div class="agenttop"><b>${esc(a)}</b></div>${rows.sort(vipFirst).map(pAdLine).join("")}</div>`).join("")+`</div></div>`;
+  }
   h += `</div>`;
   h += vipProbePanel() + vipEpisodePanel(days);
   // Результат рекламы — три основных риелтора
@@ -1579,9 +1589,9 @@ document.addEventListener("click", ev => {
     if(dc.dataset.demExpand!==undefined){DEM.opened=DEM.opened===dc.dataset.demExpand?null:dc.dataset.demExpand;render();return;}
     if(dc.dataset.demMore!==undefined){DEM.shown+=40;render();return;}
   }
-  const pt = ev.target.closest("[data-pother],[data-pmetric],[data-ptrend],[data-pagent]");
+  const pt = ev.target.closest("[data-pmore],[data-pmetric],[data-ptrend],[data-pagent]");
   if(pt){
-    if(pt.dataset.pother !== undefined) PS.other = pt.dataset.pother && PS.other !== pt.dataset.pother ? pt.dataset.pother : null;
+    if(pt.dataset.pmore !== undefined){ PS.otherOpen=!PS.otherOpen; const grid=document.getElementById("promoMoreGrid"); if(grid){ grid.hidden=!PS.otherOpen; pt.setAttribute("aria-expanded",String(PS.otherOpen)); pt.innerHTML=`<span class="chevron" aria-hidden="true">⌄</span>${PS.otherOpen?"Свернуть остальных риелторов":"Показать остальных риелторов"} (${grid.children.length})`; } return; }
     if(pt.dataset.pmetric) PS.metric = pt.dataset.pmetric;
     if(pt.dataset.ptrend){ const a = pt.dataset.ptrend; PS.hidden.has(a) ? PS.hidden.delete(a) : PS.hidden.add(a); }
     if(pt.dataset.pagent) PS.agent = pt.dataset.pagent;
