@@ -13,13 +13,21 @@ const { chromium } = require('playwright');
   const classifier = await p.evaluate(() => ({vip:promoType(1,0), vipWithHighlight:promoType(1,1), highlight:promoType(0,1)}));
   out.vip_classifier = classifier;
   if (classifier.vip !== 'vip' || classifier.vipWithHighlight !== 'vip' || classifier.highlight !== 'highlight') errs.push('Generic VIP promotion classifier mismatch');
-  const evidenceProbe = await p.evaluate(() => ({
-    plain:vipEvidence(1000,[],false), x13:vipEvidence(1000,[[1000,true]],true),
-    color:vipEvidence(1000,[[1000-86400,true]],true), long:vipObservedDay(1000,1000+11*86400),
-    unknown:vipObservedDay(undefined,1000), falsePrices:pPackages().filter(x=>x.package==="vip30"||x.package==="vip_unknown"&&x.price!==null).length
-  }));
+  const evidenceProbe = await p.evaluate(() => {
+    const s=1000000,d=86400;
+    const ev=[[s,"a","promo_hl","",1],[s,"a","promo_pp","",1],[s+3*d,"a","promo_pp",1,""]];
+    const w=x13WindowsFrom(ev)[0];
+    const sample=(pp,hl,day,v,x,bump=false)=>promoPhase(pp,hl,s+(day-1)*d,v,x,bump)?.variant;
+    return {plain:sample(true,false,1,s,null),day14:sample(true,false,14,s,null),
+      day15:sample(true,false,15,s,null),day31:sample(true,false,31,s,null),
+      x13:sample(true,true,2,s,w.start),tail:sample(false,true,5,null,w.start),
+      highlight:sample(false,true,5,null,undefined),bump:sample(false,false,1,null,null,true),
+      expired:sample(false,true,8,null,w.start),phaseDay:promoPhase(false,true,s+4*d,null,w.start,false).day_num,
+      falsePrices:pPackages().filter(x=>x.package==="vip30"||x.package.endsWith("_unknown")&&x.price!==null).length};
+  });
   out.vip_evidence_probe = evidenceProbe;
-  if(evidenceProbe.plain!=="plain"||evidenceProbe.x13!=="x13"||evidenceProbe.color!=="color"||evidenceProbe.long!==12||evidenceProbe.unknown!==null||evidenceProbe.falsePrices!==0) errs.push("VIP evidence classification mismatch");
+  const expected={plain:"plain",day14:"plain",day15:"vip30",day31:"plain",x13:"x13",tail:"x13tail",highlight:"highlight",bump:"bump",expired:"highlight",phaseDay:5,falsePrices:0};
+  if(Object.keys(expected).some(k=>evidenceProbe[k]!==expected[k]))errs.push("Promotion phase regression: "+JSON.stringify(evidenceProbe));
   for (const t of ['promo', 'ads', 'employees', 'hours', 'placed', 'organic', 'fast', 'promoted', 'demand']) {
     await p.click(`[data-tab="${t}"]`);
     await p.waitForTimeout(400);
@@ -34,9 +42,9 @@ const { chromium } = require('playwright');
     out['period_' + per] = await p.evaluate(() => [...document.querySelectorAll('.kpi .v')].map(e => e.textContent).slice(0, 3).join(' | '));
   }
   console.log(`::notice title=ui::${JSON.stringify(out)}`);
-  const pk = await p.evaluate(() => { try { const m = {}; for (const x of pPackages()) { const r = m[x.agent] || (m[x.agent] = {vip_unknown: 0, vip30: 0, turbo: 0, express: 0, repeat: 0, before: 0}); r[x.package]++; if (x.before) r.before++; } const ads = {}; for (const x of pPackages()) ads[x.ad_id] = (ads[x.ad_id] || 0) + 1; for (const [id, n] of Object.entries(ads)) if (n > 1) { const ag = pAgent(id); m[ag].repeat += n - 1; } return m; } catch (e) { return String(e); } });
+  const pk = await p.evaluate(() => { try { const m = {}; for (const x of pPackages()) { const r = m[x.agent] || (m[x.agent] = {vip_unknown: 0, x13_unknown: 0, vip30: 0, turbo: 0, express: 0, repeat: 0, before: 0}); r[x.package]++; if (x.before) r.before++; } const ads = {}; for (const x of pPackages()) ads[x.ad_id] = (ads[x.ad_id] || 0) + 1; for (const [id, n] of Object.entries(ads)) if (n > 1) { const ag = pAgent(id); m[ag].repeat += n - 1; } return m; } catch (e) { return String(e); } });
   const eff = await p.evaluate(() => { try { const days = Object.keys(CUBE.days).sort(); const P = promoData(days); const want = ["Барашенко","Борискин","Довгун","Хатков"];
-    const rows = pEfficiency(P, days).filter(r => want.some(w => r.agent.includes(w))).map(r => ({a: r.agent, vUnknown: r.vipUnknown, v30: r.vip30, t: r.turbo, e: r.express, b: r.bumps, paid: Math.round(r.paid*10)/10, worked: Math.round(r.worked*10)/10, v: r.views, ph: r.phones, rp: r.rubPhone == null ? null : Math.round(r.rubPhone*100)/100}));
+    const rows = pEfficiency(P, days).filter(r => want.some(w => r.agent.includes(w))).map(r => ({a: r.agent, vUnknown: r.vipUnknown, x13: r.x13Unknown, v30: r.vip30, t: r.turbo, e: r.express, b: r.bumps, paid: Math.round(r.paid*10)/10, worked: Math.round(r.worked*10)/10, v: r.views, ph: r.phones, rp: r.rubPhone == null ? null : Math.round(r.rubPhone*100)/100}));
     const all = pPackages().filter(x => want.some(w => x.agent.includes(w))); const pre = {}; for (const x of all) if (x.before) pre[x.agent] = (pre[x.agent]||0) + 1;
     const pd = pAggregate(P); const ad = {}; for (const r of pd) if (want.some(w => r.agent.includes(w))) ad[r.agent] = {adDays: r.adDays, v: r.views, p: r.phones};
     const vip30 = {}, vip = {}, hl = {}; for (const x of P.promoDaily) if (want.some(w => x.agent.includes(w))) { const m = x.promo_status === "vip30" ? vip30 : x.promo_status === "vip" ? vip : hl; m[x.agent] = (m[x.agent]||0) + 1; }
