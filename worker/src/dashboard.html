@@ -78,9 +78,10 @@ h2{font-size:17px;margin:4px 0 10px}
 .sec{margin-top:12px}
 .tbl-wrap.emp th{white-space:normal;vertical-align:bottom}
 .tbl-wrap.emp table{table-layout:fixed;min-width:1160px;width:100%}
-.tbl-wrap.emp td,.tbl-wrap.emp th{padding-left:6px;padding-right:6px}
-.tbl-wrap.emp td:first-child{white-space:normal;overflow-wrap:anywhere}
-.tbl-wrap.emp .employee-name{font-size:18px;line-height:1.25;font-weight:650}
+.tbl-wrap.emp td,.tbl-wrap.emp th{padding-left:6px;padding-right:6px;border:1px solid var(--line)}
+.tbl-wrap.emp td{padding-top:5.5px;padding-bottom:5.5px;line-height:1.15}
+.tbl-wrap.emp td:first-child{white-space:normal;overflow-wrap:normal}
+.tbl-wrap.emp .employee-name{font-size:15.3px;line-height:1.2;font-weight:650;white-space:nowrap}
 .tbl-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
 th,td{padding:7px 9px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle;white-space:nowrap}
@@ -130,6 +131,7 @@ a{color:var(--views)}
 :root[data-theme="dark"] .badge.fast{background:#3a2c14;color:#e3a54a}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .badge.fast{background:#3a2c14;color:#e3a54a}}
 tr.grp th{font-size:11px;text-align:center;color:var(--ink-3);border-bottom:none;padding-bottom:0}
+.tbl-wrap.emp tr.grp th{border-bottom:1px solid var(--line)}
 .gs{border-left:1px solid var(--line)}
 td.bestcell{background:var(--accent-soft);font-weight:700}
 tr.toprow td:first-child{font-weight:700}
@@ -666,7 +668,7 @@ function viewEmployees(A){
     ${cell(e,"ov",fmt(e.ov),"gs")}${cell(e,"op",fmt(e.op))}${cell(e,"conv",e.dv?pct(e.dp,e.dv):"—","gs")}
     <td class="num">${fmt(e.raises)}</td><td class="num">${fmt(e.promo)}</td><td class="num">${e.best>=0?e.best+":00":"—"}</td></tr>`;
   const g = h => h.replace('class="num"','class="num gs"');
-  const head = `<colgroup><col style="width:15%"><col style="width:8%"><col style="width:9%"><col style="width:8%"><col style="width:8%"><col style="width:9%"><col style="width:9%"><col style="width:11%"><col style="width:7%"><col style="width:9%"><col style="width:7%"></colgroup><thead><tr class="grp"><th></th><th></th><th colspan="3" class="gs">Размещены в выбранном периоде</th><th colspan="2" class="gs">Размещены до выбранного периода, но просмотрены в выбранном периоде</th><th class="gs">Все объявления</th><th colspan="3"></th></tr>
+  const head = `<colgroup><col style="width:20%"><col style="width:7%"><col style="width:8%"><col style="width:7%"><col style="width:8%"><col style="width:8%"><col style="width:8%"><col style="width:10%"><col style="width:7%"><col style="width:8%"><col style="width:9%"></colgroup><thead><tr class="grp"><th></th><th></th><th colspan="3" class="gs">Размещены в выбранном периоде</th><th colspan="2" class="gs">Размещены до выбранного периода, но просмотрены в выбранном периоде</th><th class="gs">Все объявления</th><th colspan="3"></th></tr>
     <tr>${th("emp","name","Сотрудник")}${th("emp","active","Объявлений сейчас",1)}${g(th("emp","newc","Сколько размещено",1))}${th("emp","nv","Просмотры",1)}${th("emp","np","Открыли номер",1)}
     ${g(th("emp","ov","Просмотры",1))}${th("emp","op","Открыли номер",1)}${g(th("emp","conv","Открыли номер, % от просмотров",1))}${th("emp","raises","Поднятий",1)}${th("emp","promo","Продвижений",1)}${th("emp","best","Лучший час",1)}</tr></thead>`;
   return `<h2>Результаты сотрудников</h2>
