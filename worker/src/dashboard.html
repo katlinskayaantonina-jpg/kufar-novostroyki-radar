@@ -1024,7 +1024,7 @@ function pCurrent(){
 function pBadge(x){
   const lbl=({plain:"VIP",vip30:"VIP 30",x13:"X13",x13tail:"Подсветка",highlight:"Подсветка",bump:"Поднятие"})[x.variant]||"VIP";
   const total=x.variant==="vip30"?30:["x13","x13tail"].includes(x.variant)?7:null;
-  const day=x.day_num?(total?" "+x.day_num+" из "+total:" день "+x.day_num):x.variant==="x13"?" ? из 7":"";
+  const day=x.day_num?(total?" · "+x.day_num+" из "+total:" день "+x.day_num):x.variant==="x13"?" · ? из 7":"";
   const crown=["plain","vip30","x13"].includes(x.variant)?'<span class="promo-crown" aria-hidden="true">👑</span>':"";
   const title=({vip30:"Предполагаемый VIP 30 с 15-го дня наблюдения; продления неотличимы, стоимость не подтверждена",x13:"Предполагаемый X13; при отсутствии совместного включения номер дня предварительно рассчитан от последнего включения VIP, а не от подтверждённой покупки.",x13tail:"Продолжение предполагаемого X13; корона выключена, подсветка активна",plain:"VIP без подсветки; день наблюдения, оплаченный срок неизвестен",highlight:"Подсветка без установленной связи с X13; отдельная покупка не подтверждена",bump:"Сегодня замечено изменение даты без VIP или подсветки; оплата неизвестна"})[x.variant]||"";
   return `<span class="pill2 ${x.variant}" title="${title}">${crown}<span>${lbl}${day}</span></span>`;
