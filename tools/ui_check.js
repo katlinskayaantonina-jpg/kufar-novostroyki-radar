@@ -13,7 +13,7 @@ const { chromium } = require('playwright');
   const classifier = await p.evaluate(() => ({vip30:promoType(1,0), bundle:promoType(1,1), highlight:promoType(0,1)}));
   out.vip30_classifier = classifier;
   if (classifier.vip30 !== 'vip30' || classifier.bundle !== 'vip' || classifier.highlight !== 'highlight') errs.push('VIP 30 promotion classifier mismatch');
-  for (const t of ['overview', 'promo', 'ads', 'employees', 'hours', 'placed', 'organic', 'promoted']) {
+  for (const t of ['promo', 'ads', 'employees', 'hours', 'placed', 'organic', 'fast', 'promoted', 'demand']) {
     await p.click(`[data-tab="${t}"]`);
     await p.waitForTimeout(400);
     out[t] = await p.evaluate(() => ({
@@ -23,7 +23,7 @@ const { chromium } = require('playwright');
     }));
   }
   for (const per of ['today', '30', 'all']) {
-    await p.click(`[data-period="${per}"]`); await p.click('[data-tab="overview"]'); await p.waitForTimeout(300);
+    await p.click(`[data-period="${per}"]`); await p.click('[data-tab="employees"]'); await p.waitForTimeout(300);
     out['period_' + per] = await p.evaluate(() => [...document.querySelectorAll('.kpi .v')].map(e => e.textContent).slice(0, 3).join(' | '));
   }
   console.log(`::notice title=ui::${JSON.stringify(out)}`);
