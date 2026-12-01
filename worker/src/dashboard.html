@@ -574,7 +574,7 @@ function adRows(A, onlyWithActivity){
     const placed = a.lt0 || a.lt || a.fs;
     rows.push({id, a, dv:x.dv, dp:x.dp, conv: x.dv ? x.dp/x.dv : 0, raises, promoDays, promo: promoDays>0 || promoEv,
       emp: empName(empKey(a)), ppm: eur(a) && a.a ? eur(a)/a.a : null, placed,
-      lastRaise: a.lt && placed && a.lt - placed > 600 ? a.lt : null, area:a.a||0, price:eur(a)||0});
+      lastRaise: a.lt && placed && a.lt - placed > 600 ? a.lt : null, area:a.a||0, price:eur(a)});
   }
   return rows;
 }
@@ -625,14 +625,30 @@ function cardGrid(rows, mode, limitKey){
   const lim = S.limit;
   return `<div class="cgrid">${rows.slice(0, lim).map(r => adCard(r, mode)).join("")}</div>` + (rows.length > lim ? `<button class="btn more" data-more="1">Показать ещё (${rows.length-lim})</button>` : "");
 }
-const AD_SORTS = [["dp","По открытиям номера"],["dv","По просмотрам"],["conv","По конверсии"],["placed","Новые сверху"],["lastRaise","Недавно поднятые"],["price","По цене"]];
+const AD_SORTS = [["dp","По открытиям номера"],["dv","По просмотрам"],["conv","По конверсии"],["placed","По дате размещения"],["lastRaise","По дате поднятия"],["price","По цене"]];
 function sortSelect(tab, def){
-  const cur = (S.sort[tab]||{}).key || def;
-  return `<select data-sortsel="${tab}">${AD_SORTS.map(([k,l]) => `<option value="${k}" ${k===cur?"selected":""}>${l}</option>`).join("")}</select>`;
+  const st = S.sort[tab] || {key:def, dir:-1};
+  const cur = st.key || def, dir = st.dir === 1 ? 1 : -1;
+  const dateSort = cur === "placed" || cur === "lastRaise";
+  const hint = dateSort ? (dir < 0 ? "новые" : "старые") : (dir < 0 ? "больше" : "меньше");
+  const direction = dir < 0 ? "по убыванию" : "по возрастанию";
+  const orderHint = dateSort ? (dir < 0 ? "сначала новые" : "сначала старые") : (dir < 0 ? "сначала большие значения" : "сначала маленькие значения");
+  return `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+    <select data-sortsel="${tab}" aria-label="Показатель сортировки">${AD_SORTS.map(([k,l]) => `<option value="${k}" ${k===cur?"selected":""}>${l}</option>`).join("")}</select>
+    <button class="btn" type="button" data-sortdir="${tab}" style="min-width:88px;white-space:nowrap" aria-label="Переключить направление сортировки" title="Сейчас ${direction}: ${orderHint}. Нажмите, чтобы переключить.">${dir < 0 ? "↓" : "↑"} ${hint}</button>
+  </div>`;
 }
 function viewAds(A){
-  const rows = adRows(A,false), key = (S.sort.ads||{}).key || "dp";
-  rows.sort((x,y) => ((y[key]??-Infinity) - (x[key]??-Infinity)) || ((y.dv||0) - (x.dv||0)) || ((y.placed||0) - (x.placed||0)));
+  const rows = adRows(A,false), st = S.sort.ads || {key:"dp",dir:-1};
+  const key = st.key || "dp", dir = st.dir === 1 ? 1 : -1;
+  rows.sort((x,y) => {
+    const av = x[key], bv = y[key];
+    const am = av == null || !Number.isFinite(Number(av));
+    const bm = bv == null || !Number.isFinite(Number(bv));
+    if(am !== bm) return am ? 1 : -1; // объявления без значения всегда в конце
+    if(!am){ const diff = (Number(av) - Number(bv)) * dir; if(diff) return diff; }
+    return ((y.dv||0) - (x.dv||0)) || ((y.placed||0) - (x.placed||0));
+  });
   const newSet = new Set(A.events.filter(e => e[2]==="new").map(e => e[1]));   // так же, как в «Сотрудниках»
   const fresh = rows.filter(r => newSet.has(r.id)), older = rows.filter(r => !newSet.has(r.id));
   return `<div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">Объявления за период · ${fmt(rows.length)}</h2>${sortSelect("ads","dp")}</div>
@@ -1606,12 +1622,13 @@ document.addEventListener("click", ev => {
   if(tk){ const [id,k] = tk.dataset.topkey.split(":"); TOPKEY[id] = k; render(); return; }
   const ga = ev.target.closest("[data-area]");
   if(ga){ openGroup(ga.dataset.area); return; }
-  const t = ev.target.closest("[data-period],[data-company],[data-tab],[data-sort],[data-ad],[data-emp],[data-more],#reset,#empBtn,#empClear,#closeDrawer");
+  const t = ev.target.closest("[data-period],[data-company],[data-tab],[data-sort],[data-sortdir],[data-ad],[data-emp],[data-more],#reset,#empBtn,#empClear,#closeDrawer");
   if(!t){ if(!ev.target.closest(".emp-box")) $("#empList").hidden = true; if(ev.target.id==="drawer") $("#drawer").style.display="none"; return; }
   if(t.dataset.period){ S.period = t.dataset.period; if(S.period==="custom" && !S.from){ S.to = todayStr(); S.from = addDays(S.to,-13); $("#dFrom").value=S.from; $("#dTo").value=S.to; } }
   else if(t.dataset.company){ S.company = t.dataset.company; }
   else if(t.dataset.tab){ S.tab = t.dataset.tab; S.limit = 60; }
   else if(t.dataset.sort){ const [tab,key] = t.dataset.sort.split(":"); const cur = S.sort[tab]; S.sort[tab] = {key, dir: cur && cur.key===key ? -cur.dir : -1}; }
+  else if(t.dataset.sortdir){ const tab = t.dataset.sortdir, cur = S.sort[tab] || {key:"dp",dir:-1}; S.sort[tab] = {key:cur.key || "dp", dir:(cur.dir === 1 ? 1 : -1) * -1}; }
   else if(t.dataset.ad){ openAd(t.dataset.ad); return; }
   else if(t.dataset.emp){ S.emps = new Set([t.dataset.emp]); S.tab = "ads"; }
   else if(t.dataset.more){ S.limit += 60; }
@@ -1641,7 +1658,7 @@ document.addEventListener("change", ev => {
   if(t.dataset && t.dataset.empK !== undefined){ t.checked ? S.emps.add(t.dataset.empK) : S.emps.delete(t.dataset.empK); render(); saveState(); return; }
   if(t.id==="dFrom"){ S.from = t.value; render(); }
   if(t.id==="dTo"){ S.to = t.value; render(); }
-  if(t.dataset && t.dataset.sortsel){ S.sort[t.dataset.sortsel] = {key:t.value, dir:-1}; S.limit = 60; render(); return; }
+  if(t.dataset && t.dataset.sortsel){ const tab=t.dataset.sortsel, cur=S.sort[tab] || {}; S.sort[tab] = {key:t.value, dir:cur.dir === 1 ? 1 : -1}; S.limit = 60; render(); return; }
   if(t.id==="newOnly"){ S.newOnly = t.checked; render(); saveState(); }
 });
 let qTimer;
