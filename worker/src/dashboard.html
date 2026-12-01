@@ -628,7 +628,7 @@ function adCard(r, mode, opts){
   let dates = `Размещено ${dtLocal(r.placed)}`;
   if(r.lastRaise) dates += ` · поднято ${dtLocal(r.lastRaise)}`;
   if(mode === "promo" && (a.fv||a.fh)) dates = `Реклама с ${dtLocal(Math.min(a.fv||Infinity, a.fh||Infinity))} · ` + (r.lastRaise ? `поднято ${dtLocal(r.lastRaise)}` : `размещено ${dtLocal(r.placed)}`);
-  if(!a.act) dates += ` · <b>снято ${dtLocal(a.ls)}</b>`;
+  if(adStatusKey(a)==="removed") dates += ` · <b>снято ${dtLocal(a.ls)}</b>`;
   return `<div class="acard ${ownBoriskina ? "own-boriskina" : ""}" data-ad="${r.id}" tabindex="0">
     ${a.img ? `<img loading="lazy" src="${esc(a.img)}" alt="">` : `<div class="noimg"></div>`}
     <div class="ab">
