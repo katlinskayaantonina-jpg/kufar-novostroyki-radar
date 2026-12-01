@@ -93,6 +93,12 @@ td.title{white-space:normal;min-width:220px;max-width:360px}
 .thumb{width:56px;height:42px;object-fit:cover;border-radius:6px;background:var(--surface-2);display:block}
 .badge{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;background:var(--surface-2);border:1px solid var(--line);margin-right:3px}
 .badge.on{background:var(--warn-soft);color:var(--warn);border-color:transparent}
+.badge.status-active{background:#e4f3e9;color:#17633b;border-color:transparent;font-weight:650}
+.badge.status-removed{background:#fbe7e7;color:#9b3030;border-color:transparent;font-weight:650}
+.badge.status-unknown{background:var(--surface-2);color:var(--ink-3);border-color:var(--line)}
+:root[data-theme="dark"] .badge.status-active{background:#1d3a2a;color:#a8e4bc}
+:root[data-theme="dark"] .badge.status-removed{background:#452323;color:#ffb5b5}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .badge.status-active{background:#1d3a2a;color:#a8e4bc}:root:not([data-theme="light"]) .badge.status-removed{background:#452323;color:#ffb5b5}}
 a{color:var(--views)}
 .chart{width:100%;display:block}
 .chart text{fill:var(--ink-2);font-size:11px}
@@ -120,6 +126,9 @@ a{color:var(--views)}
 .cgrid:not(.one) .amet{font-size:11px}.cgrid:not(.one) .amet b{font-size:13px}
 .acard{display:flex;gap:10px;border:1px solid var(--line);border-radius:12px;padding:10px;background:var(--surface);cursor:pointer;min-width:0}
 .acard:hover{border-color:var(--accent)}
+.ad-controls{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:auto}
+.ad-status-select{min-width:132px;font-size:12px;padding:6px 8px}
+@media(max-width:640px){.ad-controls{margin-left:0;width:100%;justify-content:flex-end}.ad-status-select{flex:1 1 132px;max-width:180px}}
 .acard img,.acard .noimg{width:92px;height:72px;object-fit:cover;border-radius:8px;flex:0 0 auto;background:var(--surface-2)}
 .ab{min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}
 .at{font-weight:600;font-size:13px;line-height:1.3;display:block;white-space:nowrap;overflow:hidden;text-overflow:clip}
@@ -366,7 +375,7 @@ const EV_NAMES = {new:"Новое", gone:"Снято", back:"Вернулось"
 const TABS = [["promo","Продвижение"],["ads","Объявления за период"],["employees","Сотрудники"],["hours","По часам"],["placed","Что размещают"],["organic","Топ органика"],["fast","Быстрый старт"],["promoted","Топ продвижение"],["demand","Спрос"]];
 
 let CAT = null, CUBE = null, STATUS = null, FAST_DATA = {ads:{}};
-const S = { period:"today", from:"", to:"", wd:new Set(), company:"all", emps:new Set(), rooms:new Set(), q:"", newOnly:true, tab:"employees", sort:{}, limit:60 };
+const S = { period:"today", from:"", to:"", wd:new Set(), company:"all", emps:new Set(), rooms:new Set(), q:"", newOnly:true, adStatus:"all", tab:"employees", sort:{}, limit:60 };
 
 const $ = s => document.querySelector(s);
 const fmt = n => n == null ? "—" : Math.round(n).toLocaleString("ru-RU");
@@ -601,6 +610,17 @@ function promoBadges(a,id){
   if(a.rb)s+=`<span class="badge on">ленточка</span>`;
   return s;
 }
+function adStatusKey(a){
+  if(a && (a.act===1 || a.act===true || a.act==="1")) return "active";
+  if(a && (a.act===0 || a.act===false || a.act==="0")) return "removed";
+  return "unknown";
+}
+function statusBadge(a){
+  const status=adStatusKey(a);
+  if(status==="active") return `<span class="badge status-active" title="По последнему полному обходу объявление размещено">Актуальное</span>`;
+  if(status==="removed") return `<span class="badge status-removed" title="Объявление отсутствовало в двух последовательных полных обходах">Снято</span>`;
+  return `<span class="badge status-unknown" title="В каталоге нет подтверждённого статуса">Статус неизвестен</span>`;
+}
 function adCard(r, mode, opts){
   opts = opts || {};
   const a = r.a, f = opts.fast ? null : isFast(r.id), pl = opts.plus ? "+" : "";
@@ -618,7 +638,7 @@ function adCard(r, mode, opts){
       <div class="ad8">${dates}</div>
       <div class="amet"><span><b>${pl}${fmt(r.dv)}</b> просм.</span><span><b>${pl}${fmt(r.dp)}</b> откр. номера</span></div>
       ${opts.total ? `<div class="ad8">Всего с размещ.: <b>${fmt(a.v||0)}</b> просм. · <b>${fmt(a.p||0)}</b> откр.</div>` : ""}
-      <div>${promoBadges(a,r.id)}${f ? `<span class="badge fast" title="Первые сутки после размещения: ${f[0]} просмотров, ${f[1]} открытий номера">🚀 быстрый старт</span>` : ""}${r.raises ? `<span class="badge">поднятий: ${r.raises}</span>` : ""}</div>
+      <div>${statusBadge(a)}${promoBadges(a,r.id)}${f ? `<span class="badge fast" title="Первые сутки после размещения: ${f[0]} просмотров, ${f[1]} открытий номера">🚀 быстрый старт</span>` : ""}${r.raises ? `<span class="badge">поднятий: ${r.raises}</span>` : ""}</div>
     </div></div>`;
 }
 function cardGrid(rows, mode, limitKey){
@@ -638,8 +658,14 @@ function sortSelect(tab, def){
     <button class="btn" type="button" data-sortdir="${tab}" style="min-width:88px;white-space:nowrap" aria-label="Переключить направление сортировки" title="Сейчас ${direction}: ${orderHint}. Нажмите, чтобы переключить.">${dir < 0 ? "↓" : "↑"} ${hint}</button>
   </div>`;
 }
+function adStatusSelect(){
+  const options = [["all","Все статусы"],["active","Актуальные"],["removed","Снятые"],["unknown","Без статуса"]];
+  const cur = S.adStatus || "all";
+  return `<select class="ad-status-select" data-adstatus aria-label="Фильтр по статусу объявления">${options.map(([k,l]) => `<option value="${k}" ${k===cur?"selected":""}>${l}</option>`).join("")}</select>`;
+}
 function viewAds(A){
-  const rows = adRows(A,false), st = S.sort.ads || {key:"dp",dir:-1};
+  const status = S.adStatus || "all";
+  const rows = adRows(A,false).filter(r => status === "all" || adStatusKey(r.a) === status), st = S.sort.ads || {key:"dp",dir:-1};
   const key = st.key || "dp", dir = st.dir === 1 ? 1 : -1;
   rows.sort((x,y) => {
     const av = x[key], bv = y[key];
@@ -651,12 +677,12 @@ function viewAds(A){
   });
   const newSet = new Set(A.events.filter(e => e[2]==="new").map(e => e[1]));   // так же, как в «Сотрудниках»
   const fresh = rows.filter(r => newSet.has(r.id)), older = rows.filter(r => !newSet.has(r.id));
-  return `<div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">Объявления за период · ${fmt(rows.length)}</h2>${sortSelect("ads","dp")}</div>
+  return `<div class="row" style="justify-content:space-between;margin-bottom:10px;gap:8px"><h2 style="margin:0">Объявления за период · ${fmt(rows.length)}</h2><div class="ad-controls">${adStatusSelect()}${sortSelect("ads","dp")}</div></div>
   <h3 class="sec">Размещены в выбранном периоде · ${fmt(fresh.length)}</h3>
   ${fresh.length ? cardGrid(fresh) : `<p class="muted">В выбранном периоде новых объявлений нет.</p>`}
   <h3 class="sec">Размещены до выбранного периода · ${fmt(older.length)}</h3>
   ${cardGrid(older)}
-  <p class="note">Активные объявления и те, у которых были просмотры или события в периоде. Цифры просмотров и открытий — прирост за выбранный период. 🚀 — быстрый старт: в первые сутки после размещения набрало больше, чем 85–90% других объявлений. Нажмите на карточку — история по дням.</p>`;
+  <p class="note">В списке — актуальные объявления и снятые, у которых были просмотры или события в выбранном периоде. Статус определяется по полным обходам: временное отсутствие в неполной выдаче не помечается как снятие. Объявление получает статус «Снято» после двух последовательных полных обходов без него. Цифры просмотров и открытий — прирост за выбранный период. 🚀 — быстрый старт: в первые сутки после размещения набрало больше, чем 85–90% других объявлений. Нажмите на карточку — история по дням.</p>`;
 }
 
 // ---------- сотрудники
@@ -1632,7 +1658,7 @@ document.addEventListener("click", ev => {
   else if(t.dataset.ad){ openAd(t.dataset.ad); return; }
   else if(t.dataset.emp){ S.emps = new Set([t.dataset.emp]); S.tab = "ads"; }
   else if(t.dataset.more){ S.limit += 60; }
-  else if(t.id === "reset"){ Object.assign(S, {period:"7", company:"all", emps:new Set(), newOnly:true, limit:60}); delete S.sort.emp; $("#newOnly").checked=true; }
+  else if(t.id === "reset"){ Object.assign(S, {period:"7", company:"all", emps:new Set(), newOnly:true, adStatus:"all", limit:60}); delete S.sort.emp; $("#newOnly").checked=true; }
   else if(t.id === "empBtn"){ const L = $("#empList"); if(L.hidden){ renderEmpList(); L.hidden = false; } else L.hidden = true; return; }
   else if(t.id === "empClear"){ S.emps.clear(); renderEmpList(); }
   else if(t.id === "closeDrawer"){ $("#drawer").style.display = "none"; return; }
@@ -1658,6 +1684,7 @@ document.addEventListener("change", ev => {
   if(t.dataset && t.dataset.empK !== undefined){ t.checked ? S.emps.add(t.dataset.empK) : S.emps.delete(t.dataset.empK); render(); saveState(); return; }
   if(t.id==="dFrom"){ S.from = t.value; render(); }
   if(t.id==="dTo"){ S.to = t.value; render(); }
+  if(t.dataset && t.dataset.adstatus !== undefined){ S.adStatus=t.value; S.limit=60; render(); saveState(); return; }
   if(t.dataset && t.dataset.sortsel){ const tab=t.dataset.sortsel, cur=S.sort[tab] || {}; S.sort[tab] = {key:t.value, dir:cur.dir === 1 ? 1 : -1}; S.limit = 60; render(); return; }
   if(t.id==="newOnly"){ S.newOnly = t.checked; render(); saveState(); }
 });
