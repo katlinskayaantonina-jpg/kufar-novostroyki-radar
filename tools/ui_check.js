@@ -57,6 +57,30 @@ const { chromium } = require('playwright');
     await p.click(`[data-period="${per}"]`); await p.click('[data-tab="employees"]'); await p.waitForTimeout(300);
     out['period_' + per] = await p.evaluate(() => [...document.querySelectorAll('.kpi .v')].map(e => e.textContent).slice(0, 3).join(' | '));
   }
+  await p.click('[data-tab="ads"]'); await p.waitForTimeout(400);
+  const adStatusProbe = await p.evaluate(() => {
+    const choose = value => {
+      const s = document.querySelector('[data-adstatus]');
+      if (!s) return false;
+      s.value = value;
+      s.dispatchEvent(new Event('change', {bubbles:true}));
+      return true;
+    };
+    if (!choose('active')) return {missingFilter:true};
+    const active = [...document.querySelectorAll('.acard')];
+    const activeOK = active.every(c => c.querySelector('.badge.status-active') && !c.querySelector('.badge.status-removed'));
+    if (!choose('removed')) return {missingFilter:true};
+    const removed = [...document.querySelectorAll('.acard')];
+    const removedOK = removed.every(c => c.querySelector('.badge.status-removed') && !c.querySelector('.badge.status-active'));
+    if (!choose('all')) return {missingFilter:true};
+    const all = [...document.querySelectorAll('.acard')];
+    const allHaveStatus = all.every(c => c.querySelector('.badge.status-active,.badge.status-removed,.badge.status-unknown'));
+    return {activeCount:active.length,activeOK,removedCount:removed.length,removedOK,allCount:all.length,allHaveStatus};
+  });
+  out.ad_status_probe = adStatusProbe;
+  if (adStatusProbe.missingFilter || !adStatusProbe.activeCount || !adStatusProbe.removedCount || !adStatusProbe.activeOK || !adStatusProbe.removedOK || !adStatusProbe.allHaveStatus) {
+    errs.push('Ad status filter/badge regression: ' + JSON.stringify(adStatusProbe));
+  }
   console.log(`::notice title=ui::${JSON.stringify(out)}`);
   const pk = await p.evaluate(() => { try { const m = {}; for (const x of pPackages()) { const r = m[x.agent] || (m[x.agent] = {vip_unknown: 0, x13_unknown: 0, vip30: 0, turbo: 0, express: 0, repeat: 0, before: 0}); r[x.package]++; if (x.before) r.before++; } const ads = {}; for (const x of pPackages()) ads[x.ad_id] = (ads[x.ad_id] || 0) + 1; for (const [id, n] of Object.entries(ads)) if (n > 1) { const ag = pAgent(id); m[ag].repeat += n - 1; } return m; } catch (e) { return String(e); } });
   const eff = await p.evaluate(() => { try { const days = Object.keys(CUBE.days).sort(); const P = promoData(days); const want = ["Барашенко","Борискин","Довгун","Хатков"];
