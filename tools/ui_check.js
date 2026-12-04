@@ -18,7 +18,7 @@ const { chromium } = require('playwright');
     const ev=[[s,"a","promo_hl","",1],[s,"a","promo_pp","",1],[s+3*d,"a","promo_pp",1,""]];
     const w=x13WindowsFrom(ev)[0];
     const sample=(pp,hl,day,v,x,bump=false)=>promoPhase(pp,hl,s+(day-1)*d,v,x,bump)?.variant;
-    const badgeText=x=>pBadge(x).replace(/<[^>]*>/g,"").replace(/\s+/g," ").trim();
+    const badgeText=x=>pBadge(x).replace(/<\/span>/g," ").replace(/<[^>]*>/g,"").replace(/\s+/g," ").trim();
     const day15State=promoPhase(true,false,s+14*d,s,null,false);
     const day30State=promoPhase(true,false,s+29*d,s,null,false);
     return {plain:sample(true,false,1,s,null),day14:sample(true,false,14,s,null),
@@ -27,6 +27,10 @@ const { chromium } = require('playwright');
       day15Badge:badgeText(day15State),day30Badge:badgeText(day30State),
       x13:sample(true,true,2,s,w.start),tail:sample(false,true,5,null,w.start),
       highlight:sample(false,true,5,null,undefined),bump:sample(false,false,1,null,null,true),
+      newCombo:promoPhase(true,true,s,undefined,undefined,false,undefined).variant,
+      longCombo:promoPhase(true,true,s+3*d,s,s,false,s).variant,
+      firstHighlight:badgeText(promoPhase(false,true,s,null,null,false,s)),
+      sameGreen:getComputedStyle(Object.assign(document.createElement("span"),{})).color!==undefined && (()=>{const box=document.createElement("div");box.innerHTML=pBadge(promoPhase(true,true,s,s,s,false,s))+pBadge(promoPhase(false,true,s+4*d,null,s,false,s));document.body.appendChild(box);const colors=[...box.children].map(el=>getComputedStyle(el).backgroundColor);box.remove();return colors[0]===colors[1]})(),
       expired:sample(false,true,8,null,w.start),phaseDay:promoPhase(false,true,s+4*d,null,w.start,false).day_num,
       falsePrices:pPackages().filter(x=>x.package==="vip30"||x.package.endsWith("_unknown")&&x.price!==null).length};
   });
@@ -42,7 +46,7 @@ const { chromium } = require('playwright');
   });
   out.promo_label_probe = promoLabelProbe;
   if (promoLabelProbe.oldVipColor || !promoLabelProbe.x13Label || !promoLabelProbe.highlightHeader || !promoLabelProbe.crownAndHighlight) errs.push("Promotion label regression: " + JSON.stringify(promoLabelProbe));
-  const expected={plain:"plain",day14:"plain",day15:"vip30",day31:"plain",day14Badge:"👑 VIP · день 14",day15Badge:"👑 VIP 30 · 16 из 30",day30Badge:"👑 VIP 30 · 30 из 30",x13:"x13",tail:"x13tail",highlight:"highlight",bump:"bump",expired:"highlight",phaseDay:5,falsePrices:0};
+  const expected={plain:"plain",day14:"plain",day15:"vip30",day31:"plain",day14Badge:"👑 VIP · день 14",day15Badge:"👑 VIP · день 15",day30Badge:"👑 VIP · день 30",x13:"x13",tail:"x13tail",highlight:"highlight",bump:"bump",expired:"highlight",phaseDay:5,falsePrices:0,newCombo:"x13",longCombo:"vip_highlight",firstHighlight:"Подсветка · день 1",sameGreen:true};
   if(Object.keys(expected).some(k=>evidenceProbe[k]!==expected[k]))errs.push("Promotion phase regression: "+JSON.stringify(evidenceProbe));
   for (const t of ['promo', 'ads', 'employees', 'hours', 'placed', 'organic', 'fast', 'promoted', 'demand']) {
     await p.click(`[data-tab="${t}"]`);
