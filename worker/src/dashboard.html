@@ -176,7 +176,7 @@ select{border:1px solid var(--line);background:var(--surface);border-radius:8px;
 .pill2{border-radius:999px;padding:3px 5px;font-size:10px;font-weight:600;white-space:normal;overflow-wrap:anywhere;max-width:100%}
 .pill2.plain,.pill2.vip30{background:#7624E8;color:#fff}
 .pill2.x13{background:#B9DF7B;color:#203614}
-.pill2.x13tail{background:#DCEED7;color:#28432A}
+.pill2.x13tail{background:#B9DF7B;color:#203614}
 .pill2.highlight{background:#F1A45B;color:#301a05}
 .pill2.bump{background:#78BCE9;color:#102437}
 .pill2{display:inline-flex;align-items:center;gap:4px;vertical-align:middle;border:1px solid transparent}
@@ -939,15 +939,16 @@ function verifiedSeparateAt(id,now){
 }
 let VIP_EVENT_INDEX = null, X13_WINDOWS = null;
 function promoPhase(pp,hl,now,vipStart,xStart,bump,highlightStart,verified) {
-  const d=vipObservedDay(xStart,now), v=vipObservedDay(vipStart,now);
+  const v=verified?calendarPromoDay(verified.vipDay,now):vipObservedDay(vipStart,now);
+  const h=verified?calendarPromoDay(verified.highlightDay,now):vipObservedDay(highlightStart,now);
+  const inferred=[vipStart,highlightStart].filter(t=>Number.isFinite(t)&&t>0&&t<=now);
+  const d=vipObservedDay(xStart??(pp&&hl&&inferred.length?Math.max(...inferred):undefined),now);
   const xDay=d>=1&&d<=7?d:null;
   if(pp&&hl){
-    if(xDay&&!verified)return {status:"x13",variant:"x13",day_num:xDay};
-    return {status:"vip_highlight",variant:"vip_highlight",day_num:verified?calendarPromoDay(verified.vipDay,now):v,
-      vip_total:verified?.vipTotal||null, highlight_day:verified?calendarPromoDay(verified.highlightDay,now):vipObservedDay(highlightStart,now),
-      verified:!!verified};
+    if(!verified&&!(v>=4)&&!(d>=4))return {status:"x13",variant:"x13",day_num:xDay};
+    return {status:"vip_highlight",variant:"vip_highlight",day_num:v,highlight_day:h,verified:!!verified};
   }
-  if(hl)return xDay&&!verified?{status:"x13",variant:"x13tail",day_num:xDay}:{status:"highlight",variant:"highlight",day_num:verified?calendarPromoDay(verified.highlightDay,now):vipObservedDay(highlightStart,now),verified:!!verified};
+  if(hl)return xStart!=null&&xDay&&!verified?{status:"x13",variant:"x13tail",day_num:xDay}:{status:"highlight",variant:"highlight",day_num:h,verified:!!verified};
   if(pp)return {status:"vip",variant:v>=15&&v<=30?"vip30":"plain",day_num:v};
   if(bump)return {status:"bump",variant:"bump",day_num:null};
   return null;
@@ -981,21 +982,71 @@ function x13Windows(id){
   if(!Object.prototype.hasOwnProperty.call(X13_WINDOWS,id))X13_WINDOWS[id]=x13WindowsFrom(vipEventIndex()[id]||[]);
   return X13_WINDOWS[id];
 }
+// The first discovery of an already promoted ad has no promo_on event.
+// Seed only the first positive observation from catalogue; later off/gone events still reset it.
+function observedPromoEvents(id){
+  const ev=(vipEventIndex()[id]||[]).slice(), a=CAT.ads[id]||{};
+  for(const [kind,ts] of [["promo_pp",a.fv],["promo_hl",a.fh]]){
+    const first=ev.find(e=>e[2]===kind);
+    if(Number.isFinite(ts)&&ts>0&&(!first||ts<first[0]||ts===first[0]&&!Number(first[4]))) {
+      if(!ev.some(e=>e[2]===kind&&e[0]===ts&&Number(e[4])===1))ev.push([ts,id,kind,0,1]);
+    }
+  }
+  return ev.sort((a,b)=>a[0]-b[0] || Number(b[4]===1)-Number(a[4]===1));
+}
+function observedX13Windows(events){
+  const out=[];let v=null,h=null,w=null;
+  function close(t){if(w){w.end=Math.min(w.end,t);w=null;}}
+  for(const e of events){
+    const [t,,kind,,value]=e;
+    if(kind==="gone"){close(t);v=h=null;continue;}
+    if(kind==="promo_pp"){
+      if(Number(value)===1){
+        if(v===null){close(t);v=t;}
+      }else if(v!==null){if(w)w.vipEnd=t;v=null;}
+    }
+    if(kind==="promo_hl"){
+      if(Number(value)===1){if(h===null)h=t;}
+      else {close(t);h=null;}
+    }
+    if(v!==null&&h!==null&&!w){
+      const start=Math.max(v,h);
+      w={start,both:start,end:start+7*86400,vipStart:v,vipEnd:null};
+      out.push(w);
+    }
+  }
+  return out;
+}
+function displayX13At(events,now,pp){
+  return observedX13Windows(events).filter(w=>w.both<=now&&now<w.end&&
+    (pp||w.vipEnd!==null&&w.vipEnd-w.vipStart<=3*86400+1800)).at(-1);
+}
 function historicalPromoStatus(id,day,code){
   const from=Date.parse(day+"T00:00:00+03:00")/1000,to=from+86400;
   const vip=Number(code)===2||Number(code)===3, known=verifiedSeparateAt(id,from);
   if(known)return vip?"vip_highlight":"highlight";
-  if(x13Windows(id).some(x=>x.both<to&&x.end>from))return "x13";
+  const ev=observedPromoEvents(id), ws=observedX13Windows(ev);
   if(vip){
-    const ev=vipEventIndex()[id]||[];
+    const w=ws.filter(w=>w.both<to&&w.end>from&&(w.vipEnd??Infinity)>from).at(-1);
+    if(w){
+      // Daily counters have no exact timestamp; use the phase at the last known
+      // overlap during the day, without projecting later days backwards.
+      const t=Math.min(to-1,w.end-1,w.vipEnd??Infinity,CAT.generated);
+      return t>=w.vipStart+3*86400 && (w.vipEnd===null||w.vipEnd-w.vipStart>3*86400+1800)?"vip_highlight":"x13";
+    }
     const overlap=currentOnSince(ev,"promo_hl",from)!==null||ev.some(e=>e[0]>=from&&e[0]<to&&e[2]==="promo_hl"&&Number(e[4])===1);
-    return overlap?"vip_highlight":"vip";
+    if(overlap){
+      const t=Math.min(to-1,CAT.generated),v=currentOnSince(ev,"promo_pp",t);
+      return vipObservedDay(v,t)>=4?"vip_highlight":"x13";
+    }
+    return "vip";
   }
+  if(ws.some(w=>w.both<to&&w.end>from&&w.vipEnd!==null&&w.vipEnd<to&&w.vipEnd-w.vipStart<=3*86400+1800))return "x13";
   return "highlight";
 }
 function promoVisual(id,a,now){
-  const ev=vipEventIndex()[id]||[];
-  const x=x13Windows(id).filter(w=>w.both<=now&&now<w.end).at(-1);
+  const ev=observedPromoEvents(id);
+  const x=displayX13At(ev,now,!!a.pp);
   const v=currentOnSince(ev,"promo_pp",now);
   const day=dayOfTs(now), D=CUBE.days[day]||{};
   const raised=!!a.act&&!a.pp&&!a.hl&&!(D.pr||{})[id]&&ev.some(e=>e[2]==="raise"&&e[0]<=now&&dayOfTs(e[0])===day);
@@ -1102,18 +1153,16 @@ function pCurrent(){
   return out;
 }
 function pBadge(x){
+  const dayText=n=>Number.isFinite(n)&&n>=1?" · день "+n:" · день не установлен";
+  const packageDay=n=>Number.isFinite(n)&&n>=1?" · "+n+" из 7":" · день не установлен";
   if(x.variant==="vip_highlight"){
-    const vipDay=x.day_num?" · день "+x.day_num:"";
-    const hiDay=x.highlight_day?(x.verified?" · "+x.highlight_day+" из 7":" · день "+x.highlight_day):"";
-    return '<span class="promo-dual" style="display:inline-flex;flex-wrap:wrap;gap:4px;justify-content:flex-end"><span class="pill2 plain" title="'+(x.verified?"VIP подтверждён владельцем":"VIP наблюдается; оплаченный срок неизвестен")+'"><span class="promo-crown" aria-hidden="true">👑</span><span>VIP'+vipDay+'</span></span><span class="pill2 highlight" title="'+(x.verified?"Подсветка на 7 дней подтверждена владельцем":"Подсветка наблюдается, покупка и срок не установлены")+'">Подсветка'+hiDay+'</span></span>';
+    const vipDay=dayText(x.day_num), hiDay=dayText(x.highlight_day);
+    return '<span class="promo-dual" style="display:inline-flex;flex-wrap:wrap;gap:4px;justify-content:flex-end"><span class="pill2 plain" title="'+(x.verified?"VIP подтверждён владельцем":"VIP наблюдается не менее трёх суток; точный пакет неизвестен")+'"><span class="promo-crown" aria-hidden="true">👑</span><span>VIP'+vipDay+'</span></span><span class="pill2 highlight" title="'+(x.verified?"Подсветка на 7 дней подтверждена владельцем":"Подсветка наблюдается, оплаченный срок неизвестен")+'">Подсветка'+hiDay+'</span></span>';
   }
-  const lbl=({plain:"VIP",vip30:"VIP",x13:"X13?",x13tail:"Подсветка",highlight:"Подсветка",bump:"Поднятие"})[x.variant]||"VIP";
-  const total=x.variant==="vip30"?30:["x13","x13tail"].includes(x.variant)||x.variant==="highlight"&&x.verified?7:null;
-  // На 15-й день наблюдения предполагаем VIP 30 и показываем 16/30; верхнее значение ограничено 30.
-  const shownDay=x.day_num?(x.variant==="vip30"?Math.min(30,x.day_num+1):x.day_num):null;
-  const day=shownDay?" · день "+shownDay:x.variant==="x13"?" · ? из 7":"";
+  const lbl=({plain:"VIP",vip30:"VIP",x13:"X13",x13tail:"Подсветка",highlight:"Подсветка",bump:"Поднятие"})[x.variant]||"VIP";
+  const day=x.variant==="bump"?"":["x13","x13tail"].includes(x.variant)?packageDay(x.day_num):dayText(x.day_num);
   const crown=["plain","vip30","x13"].includes(x.variant)?'<span class="promo-crown" aria-hidden="true">👑</span>':"";
-  const title=({vip30:"Предполагаемый VIP 30 с 15-го дня наблюдения; продления неотличимы, стоимость не подтверждена",x13:"Предполагаемый X13: совместное включение короны и подсветки; точный пакет неизвестен.",x13tail:"Продолжение предполагаемого X13; корона выключена, подсветка активна",plain:"VIP без подсветки; день наблюдения, оплаченный срок неизвестен",highlight:"Подсветка без установленной связи с X13; отдельная покупка не подтверждена",bump:"Сегодня замечено изменение даты без VIP или подсветки; оплата неизвестна"})[x.variant]||"";
+  const title=({vip30:"VIP: день наблюдения, оплаченный срок неизвестен",x13:"Предварительная классификация X13: корона и подсветка активны. Точный пакет неизвестен.",x13tail:"Продолжение предполагаемого X13; корона выключена, подсветка активна",plain:"VIP без подсветки; день наблюдения, оплаченный срок неизвестен",highlight:"Подсветка вне наблюдаемого X13; день наблюдения, точный срок неизвестен",bump:"Сегодня замечено изменение даты без VIP или подсветки; оплата неизвестна"})[x.variant]||"";
   return `<span class="pill2 ${x.variant}" title="${title}">${crown}<span>${lbl}${day}</span></span>`;
 }
 function pAdLine(x){
@@ -1219,7 +1268,7 @@ function viewPromo(){
   const stTable = (status, title) => { const rows = pAggregate(P, status).sort((a,b)=>pOrder(a.agent,b.agent)), lead = pLeader(rows);
     return `<h3 style="margin:14px 0 6px">${title}</h3><div class="tbl-wrap"><table><thead><tr><th>Агент</th><th class="num">Объявл.-дней</th><th class="num">Просмотры</th><th class="num">Открытия тел.</th><th class="num">Просм./день</th><th class="num">Тел./день</th></tr></thead><tbody>${
       rows.length ? rows.map(x => `<tr class="${x.agent===lead?"lead":""}"><td>${esc(x.agent)}${x.agent===lead?' <span class="badge on">Лидер</span>':""}</td><td class="num">${fmt(x.adDays)}</td><td class="num">${fmt(x.views)}</td><td class="num">${fmt(x.phones)}</td><td class="num">${f1x(x.viewsDay)}</td><td class="num">${fmt2(x.phonesDay)}</td></tr>`).join("") : `<tr><td colspan="6" class="muted">Нет рекламы этого типа</td></tr>`}</tbody></table></div>`; };
-  h += `<div class="panel sec"><h2>VIP, X13 и подсветка</h2><p class="note" style="margin-top:-4px">X13 — предположение по совпадению включений. VIP и отдельно наблюдаемая подсветка показаны отдельно. Дневные агрегаты приближённые: внутри дня возможна смена услуги, точные часы просмотров неизвестны.</p>${stTable("vip","VIP")}${stTable("vip_highlight","VIP + подсветка")}${stTable("x13","X13? — обе фазы")}${stTable("highlight","Подсветка вне установленного X13")}</div>`;
+  h += `<div class="panel sec"><h2>VIP, X13 и подсветка</h2><p class="note" style="margin-top:-4px">X13 — предварительная классификация при совместном наличии короны и подсветки. При сохранении короны на четвёртые сутки или подтверждении отдельных услуг показаны раздельные метки. Дневные агрегаты приближённые: внутри дня возможна смена услуги, точные часы просмотров неизвестны.</p>${stTable("vip","VIP")}${stTable("vip_highlight","VIP + подсветка")}${stTable("x13","X13? — обе фазы")}${stTable("highlight","Подсветка вне установленного X13")}</div>`;
   // Динамика
   const T = pTrend(P, days);
   h += `<div class="panel sec"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><h2>Динамика рекламы</h2>
