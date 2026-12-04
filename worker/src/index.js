@@ -61,15 +61,25 @@ export default {
     if (m && DATA_KEYS.has(m[1])) {
       const body = await env.DATA.get(m[1], { type: "arrayBuffer" });
       if (!body) return new Response("{}", { status: 404, headers: { "Content-Type": "application/json" } });
-      return new Response(body, {
-        encodeBody: "manual",
-        headers: {
-          "Content-Type": "application/json; charset=utf-8",
-          "Content-Encoding": "gzip",
-          "Cache-Control": "private, max-age=60",
-          "X-Robots-Tag": "noindex",
-        },
-      });
+      // Revalidate the exact stored payload; never share the protected data publicly.
+      const headers = {
+        "Content-Type": "application/json; charset=utf-8",
+        "Content-Encoding": "gzip",
+        "Cache-Control": "no-store",
+        "X-Robots-Tag": "noindex",
+      };
+      if (m[1] !== "status" && request.method === "GET") {
+        const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", body));
+        const etag = '"' + Array.from(hash, b => b.toString(16).padStart(2, "0")).join("") + '"';
+        headers.ETag = etag;
+        headers["Cache-Control"] = "private, no-cache";
+        const matches = (request.headers.get("If-None-Match") || "").split(",")
+          .some(tag => tag.trim() === "*" || tag.trim().replace(/^W\//, "") === etag);
+        if (matches) return new Response(null, { status: 304, headers: {
+          "ETag": etag, "Cache-Control": headers["Cache-Control"], "X-Robots-Tag": "noindex",
+        } });
+      }
+      return new Response(body, { encodeBody: "manual", headers });
     }
     return NOT_FOUND();
   },
