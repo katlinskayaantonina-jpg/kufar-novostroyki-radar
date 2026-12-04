@@ -407,7 +407,7 @@ const eur = a => a ? (a.pe || (a.pu ? Math.round(a.pu*EUR_RATE) : null)) : null;
 const roomKey = r => { const n = parseInt(r,10); return !n ? "?" : n >= 4 ? "4+" : String(n); };
 
 async function getJSON(name){
-  const r = await fetch(`/d/${name}?k=${encodeURIComponent(KEY)}`, {cache:"no-store"});
+  const r = await fetch(`/d/${name}?k=${encodeURIComponent(KEY)}`, {cache:name==="status"?"no-store":"no-cache"});
   if(!r.ok) throw new Error(name+": "+r.status);
   return r.json();
 }
