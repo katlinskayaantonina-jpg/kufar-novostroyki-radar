@@ -375,6 +375,18 @@ const EV_NAMES = {new:"Новое", gone:"Снято", back:"Вернулось"
 const TABS = [["promo","Продвижение"],["ads","Объявления за период"],["employees","Сотрудники"],["hours","По часам"],["placed","Что размещают"],["organic","Топ органика"],["fast","Быстрый старт"],["promoted","Топ продвижение"],["demand","Спрос"]];
 
 let CAT = null, CUBE = null, STATUS = null, FAST_DATA = {ads:{}};
+let FAST_READY = false, FAST_PENDING = null, FAST_ERROR = false;
+function loadFastData(){
+  if(FAST_READY) return Promise.resolve(true);
+  if(!FAST_PENDING){
+    FAST_ERROR=false;
+    FAST_PENDING=getJSON("fast").then(data=>{
+      if(!data || typeof data.ads!=="object" || !data.ads) throw new Error("Invalid fast archive");
+      FAST_DATA=data; FAST_READY=true; return true;
+    }).catch(()=>{FAST_ERROR=true; return false;}).finally(()=>{FAST_PENDING=null;});
+  }
+  return FAST_PENDING;
+}
 const S = { period:"today", from:"", to:"", wd:new Set(), company:"all", emps:new Set(), rooms:new Set(), q:"", newOnly:true, adStatus:"all", tab:"employees", sort:{}, limit:60 };
 
 const $ = s => document.querySelector(s);
@@ -446,17 +458,35 @@ function removeRobot(){
   for(const [d,D] of Object.entries(CUBE.days)){
     const start = Date.parse(d+"T00:00:00+03:00")/1000;
     D.bot = {};
+    const phFirst = new Map(), vhGroups = new Map();
+    for(const row of (D.ph||[])){
+      if(row[2]>0 && !phFirst.has(row[0])) phFirst.set(row[0],row);
+    }
+    for(const row of (D.vh||[])){
+      if(!(row[3]>0)) continue;
+      let byRoom=vhGroups.get(row[0]);
+      if(!byRoom) vhGroups.set(row[0],byRoom=new Map());
+      const room=String(row[1]);
+      let byHour=byRoom.get(room);
+      if(!byHour) byRoom.set(room,byHour=new Map());
+      let group=byHour.get(row[2]);
+      if(!group) byHour.set(row[2],group={rows:[],index:0});
+      group.rows.push(row);
+    }
     for(const id in (D.a||{})){
       const a = CAT.ads[id]; if(!a) continue;
       const placed = a.lt0 || a.fs || a.lt;
       const [v,p] = D.a[id];
       if(!placed || placed >= start || v < 1 || p < 1) continue;
       D.a[id] = [v-1, p-1]; D.bot[id] = 1;
-      const ph = (D.ph||[]).find(x => x[0]===id && x[2] > 0);
+      const ph=phFirst.get(id);
       if(ph){
         ph[2]--;
-        const vh = (D.vh||[]).find(x => x[0]===(a.pid||"") && String(x[1])===String(a.r||"") && x[2]===ph[1] && x[3] > 0);
-        if(vh) vh[3]--;
+        const group=vhGroups.get(a.pid||"")?.get(String(a.r||""))?.get(ph[1]);
+        if(group){
+          while(group.index<group.rows.length && !(group.rows[group.index][3]>0)) group.index++;
+          if(group.index<group.rows.length) group.rows[group.index][3]--;
+        }
       }
     }
   }
@@ -1306,7 +1336,15 @@ function viewPromo(){
 }
 
 // ---------- карточка объявления
-function openAd(id){
+let DRAWER_LOAD_ID=0;
+async function openAd(id){
+  const ticket=++DRAWER_LOAD_ID;
+  if(!FAST_READY){
+    $("#drawerIn").innerHTML='<button class="btn" id="closeDrawer" style="float:right">Закрыть</button><p class="muted">Загрузка первых замеров…</p>';
+    $("#drawer").style.display="block";
+    await loadFastData();
+    if(ticket!==DRAWER_LOAD_ID || $("#drawer").style.display==="none") return;
+  }
   const archive = (FAST_DATA.ads||{})[id];
   const a = CAT.ads[id] || (archive ? {...archive.a, lt0:archive.t} : null); if(!a) return;
   const historyDay = CUBE.days[dayOfTs(a.lt0 || a.fs || a.lt || 0)];
@@ -1686,6 +1724,15 @@ function viewFast(){
 // ---------- отрисовка
 function render(){
   const A = aggregate();
+  if(S.tab==="fast" && !FAST_READY){
+    $("#view").innerHTML=FAST_ERROR
+      ? '<div class="center">Не удалось загрузить архив ранних замеров. <button class="btn" data-tab="fast">Повторить</button></div>'
+      : '<div class="center">Загрузка архива ранних замеров…</div>';
+    renderControls(); renderPeriodLeaders(A);
+    if(!FAST_ERROR && !FAST_PENDING) loadFastData().then(()=>{if(S.tab==="fast")render();});
+    else if(!FAST_ERROR && FAST_PENDING) FAST_PENDING.then(()=>{if(S.tab==="fast")render();});
+    return;
+  }
   const V = {overview:viewOverview, ads:viewAds, employees:viewEmployees, hours:viewHours, promo:()=>viewPromo(), placed:viewPlaced, organic:A=>viewTop(A,"organic"), fast:()=>viewFast(), promoted:A=>viewTop(A,"promo"), demand:()=>viewDemand()}[S.tab];
   $("#view").innerHTML = V(A);
   renderControls();
@@ -1734,7 +1781,7 @@ document.addEventListener("click", ev => {
   if(!t){ if(!ev.target.closest(".emp-box")) $("#empList").hidden = true; if(ev.target.id==="drawer") $("#drawer").style.display="none"; return; }
   if(t.dataset.period){ S.period = t.dataset.period; if(S.period==="custom" && !S.from){ S.to = todayStr(); S.from = addDays(S.to,-13); $("#dFrom").value=S.from; $("#dTo").value=S.to; } }
   else if(t.dataset.company){ S.company = t.dataset.company; }
-  else if(t.dataset.tab){ S.tab = t.dataset.tab; S.limit = 60; }
+  else if(t.dataset.tab){ S.tab = t.dataset.tab; S.limit = 60; if(S.tab==="fast") FAST_ERROR=false; }
   else if(t.dataset.sort){ const [tab,key] = t.dataset.sort.split(":"); const cur = S.sort[tab]; S.sort[tab] = {key, dir: cur && cur.key===key ? -cur.dir : -1}; }
   else if(t.dataset.sortdir){ const tab = t.dataset.sortdir, cur = S.sort[tab] || {key:"dp",dir:-1}; S.sort[tab] = {key:cur.key || "dp", dir:(cur.dir === 1 ? 1 : -1) * -1}; }
   else if(t.dataset.ad){ openAd(t.dataset.ad); return; }
@@ -1792,7 +1839,7 @@ function loadState(){ try{ const x = JSON.parse(localStorage.getItem("radar_f")|
   if(innerWidth < 640) $("#fbox").open = false;
   $("#newOnly").checked = S.newOnly;
   try{
-    [CAT, CUBE, STATUS, FAST_DATA] = await Promise.all([getJSON("catalog"), getJSON("cube"), getJSON("status"), getJSON("fast").catch(()=>({ads:{}}))]);
+    [CAT, CUBE, STATUS] = await Promise.all([getJSON("catalog"), getJSON("cube"), getJSON("status")]);
   }catch(e){
     $("#view").innerHTML = `<div class="center">Не удалось загрузить данные. Проверьте ссылку или обновите страницу через минуту.</div>`;
     $("#status").textContent = "Нет данных"; $("#status").classList.add("warn"); return;
