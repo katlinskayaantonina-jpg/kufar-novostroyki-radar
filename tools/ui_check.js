@@ -50,7 +50,7 @@ const { chromium } = require('playwright');
   if(Object.keys(expected).some(k=>evidenceProbe[k]!==expected[k]))errs.push("Promotion phase regression: "+JSON.stringify(evidenceProbe));
   for (const t of ['promo', 'ads', 'employees', 'hours', 'placed', 'organic', 'fast', 'promoted', 'demand']) {
     await p.click(`[data-tab="${t}"]`);
-    if(t === 'fast') await p.waitForFunction(() => typeof FAST_READY !== 'undefined' && FAST_READY, {timeout: 60000});
+    if(t === 'fast') await p.waitForFunction(() => typeof FAST_READY !== 'undefined' && FAST_READY, undefined, {timeout: 60000});
     await p.waitForTimeout(400);
     out[t] = await p.evaluate(() => ({
       kpis: [...document.querySelectorAll('.kpi .v')].map(e => e.textContent).slice(0, 7).join(' | '),
