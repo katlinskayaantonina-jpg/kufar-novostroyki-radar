@@ -21,7 +21,7 @@ const late = {
  t:ts+60,a:{...ad,t:'Неполные замеры'},w:{'2':[600,30,ts+60+3600]},
  points:[[ts+60+3600,600,30]]
 };
-context.fixtures={cat:{ads:{},profiles:{},companies:{et:'Этажи'}},
+context.fixtures={cat:{generated:ts+23*3600,ads:{},profiles:{},companies:{et:'Этажи'}},
  cube:{days:{'2026-11-20':{a:{},ph:[],vh:[],ev:[],cov:{},runs:[]}}},
  fast:{ads:{'100':archive,'101':late}}};
 // Исторический эталон: 12 полных замеров, независимых от выбранного дня.
@@ -53,4 +53,22 @@ test('views and phone openings have separate rankings',()=>{
  const out2=vm.runInContext('viewFast()',context);
  assert.match(out2,/открытий номера/);
  assert.match(out2,/Быстрый старт/);
+});
+
+test('archive is loaded only once, concurrent consumers share a request, failed load can retry', async ()=>{
+ let count=0;
+ context.fetch=async()=>{ count++; if(count===1) throw Error('network'); return {ok:true,json:async()=>({ads:{'100':archive}})}; };
+ assert.equal(await vm.runInContext('loadFastData()',context),false);
+ assert.equal(vm.runInContext('FAST_ERROR',context),true);
+ const p1=vm.runInContext('loadFastData()',context),p2=vm.runInContext('loadFastData()',context);
+ assert.equal(p1,p2);
+ assert.equal(await p1,true);
+ assert.equal(await vm.runInContext('loadFastData()',context),true);
+ assert.equal(count,2);
+});
+test('indexed robot correction preserves first positive hourly record and shared group decrement',()=>{
+ context.robotFixture={cat:{ads:{'1':{lt0:1,pid:'p',r:1},'2':{lt0:1,pid:'p',r:'1'},'3':{lt0:1,pid:'p',r:1}}},
+ cube:{days:{'2026-11-20':{a:{'1':[3,2],'2':[1,1],'3':[4,3]},ph:[['1',7,0],['1',8,2],['2',8,1],['3',8,1]],vh:[['p',1,8,1],['p','1',8,2]]}}}};
+ const actual=vm.runInContext('CAT=robotFixture.cat;CUBE=robotFixture.cube;removeRobot();JSON.stringify(CUBE.days["2026-11-20"])',context);
+ assert.deepEqual(JSON.parse(actual),{a:{'1':[2,1],'2':[0,0],'3':[3,2]},ph:[['1',7,0],['1',8,1],['2',8,0],['3',8,0]],vh:[['p',1,8,0],['p','1',8,0]],bot:{'1':1,'2':1,'3':1}});
 });
