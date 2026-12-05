@@ -387,7 +387,7 @@ function loadFastData(){
   }
   return FAST_PENDING;
 }
-const S = { period:"today", from:"", to:"", wd:new Set(), company:"all", emps:new Set(), rooms:new Set(), q:"", newOnly:true, adStatus:"all", tab:"employees", sort:{}, limit:60 };
+const S = { period:"today", from:"", to:"", wd:new Set(), companies:null, emps:new Set(), rooms:new Set(), q:"", newOnly:true, adStatus:"all", tab:"employees", sort:{}, limit:60 };
 
 const $ = s => document.querySelector(s);
 const fmt = n => n == null ? "—" : Math.round(n).toLocaleString("ru-RU");
@@ -420,11 +420,32 @@ function empName(key){
   return key.slice(2)+" (не подтверждён)";
 }
 function empCompany(key){
-  if(key.startsWith("p:")){ const p = CAT.profiles[key.slice(2)]; return p ? p.company : ""; }
+  if(key.startsWith("p:")){ const p = CAT.profiles[key.slice(2)]; return profileCompany(p) || ""; }
   return "";
 }
 
 // ---------- фильтры
+// Отдельная аналитическая группа профиля; исходные объявления и история не изменяются.
+const COMMON_COMPANY = "__etazhi_realt_common";
+const COMMON_LABEL = "Этажи Realt Общий";
+const normalizeProfileName = name => String(name||"").trim().replace(/\s+/g," ").toLocaleLowerCase("ru");
+const isCommonProfile = name => normalizeProfileName(name)===normalizeProfileName(COMMON_LABEL);
+function profileCompany(p){ return p && (isCommonProfile(p.name) ? COMMON_COMPANY : p.company); }
+function adCompany(a){
+  const p = a.pid && CAT.profiles[a.pid];
+  return (isCommonProfile(p?.name) || (!p?.name && (isCommonProfile(a.cn)||isCommonProfile(a.seller)))) ? COMMON_COMPANY : a.c;
+}
+function companyOptions(){ return {...CAT.companies, [COMMON_COMPANY]:COMMON_LABEL}; }
+function companyLabel(key){ return key===COMMON_COMPANY ? COMMON_LABEL : CAT.companies[key]||""; }
+// «Все» — обычные компании; общий профиль включается только явно.
+function companyOk(key){ return S.companies===null ? key!==COMMON_COMPANY : S.companies.has(key); }
+function toggleCompany(key){
+  if(key==="all"){ S.companies=null; return; }
+  if(!Object.hasOwn(companyOptions(),key)) return;
+  if(S.companies===null){ S.companies=new Set([key]); return; }
+  if(S.companies.has(key)) S.companies.delete(key); else S.companies.add(key);
+  if(!S.companies.size) S.companies=null;
+}
 function periodDays(){
   const t = todayStr();
   let from, to = t;
@@ -441,13 +462,13 @@ function periodDays(){
 function adOk(id, a){
   if(!a) return false;
   if(S.newOnly && !a.nw) return false;
-  if(S.company !== "all" && a.c !== S.company) return false;
+  if(!companyOk(adCompany(a))) return false;
   if(S.emps.size && !S.emps.has(empKey(a))) return false;
   return true;
 }
 function vhOk(pid, rooms){
   if(S.emps.size && !S.emps.has("p:"+pid)) return false;
-  if(S.company !== "all"){ const p = CAT.profiles[pid]; if(!p || p.company !== S.company) return false; }
+  if(!companyOk(profileCompany(CAT.profiles[pid]))) return false;
   return true;
 }
 
@@ -720,7 +741,7 @@ function viewEmployees(A){
   const ads = CAT.ads, m = new Map();
   const newSet = new Set(A.events.filter(e => e[2]==="new").map(e => e[1]));   // размещены в выбранном периоде
   const get = k => { if(!m.has(k)) m.set(k,{k, name:empName(k), confirmed:k.startsWith("p:"), company:"", active:0, newc:0, nv:0, np:0, ov:0, op:0, dv:0, dp:0, raises:0, promo:0, ph:new Array(24).fill(0)}); return m.get(k); };
-  for(const [id,a] of Object.entries(ads)){ if(!adOk(id,a)) continue; const e = get(empKey(a)); e.company = CAT.companies[a.c]||""; if(a.act) e.active++; }
+  for(const [id,a] of Object.entries(ads)){ if(!adOk(id,a)) continue; const e = get(empKey(a)); e.company = companyLabel(adCompany(a)); if(a.act) e.active++; }
   for(const id of newSet){ const a = ads[id]; if(adOk(id,a)) get(empKey(a)).newc++; }
   for(const [id,x] of A.per){ const a = ads[id]; const e = get(empKey(a)); e.dv += x.dv; e.dp += x.dp;
     if(newSet.has(id)){ e.nv += x.dv; e.np += x.dp; } else { e.ov += x.dv; e.op += x.dp; }
@@ -880,8 +901,8 @@ function pcfg(){
   };
 }
 function pAgent(id){ const a = CAT.ads[id]; return a ? empName(empKey(a)) : null; }
-function promoCompanyOk(id){ const a=CAT.ads[id]; return !!a&&(S.company==="all"||a.c===S.company); }
-function promoMainAgents(cfg){ if(S.company==="all")return cfg.main_agents; const names=new Set(Object.values(CAT.profiles).filter(p=>p.company===S.company).map(p=>p.name)); for(const a of Object.values(CAT.ads))if(a.c===S.company)names.add(empName(empKey(a))); return cfg.main_agents.filter(n=>names.has(n)); }
+function promoCompanyOk(id){ const a=CAT.ads[id]; return !!a&&companyOk(adCompany(a)); }
+function promoMainAgents(cfg){ if(S.companies===null)return cfg.main_agents.filter(n=>!isCommonProfile(n)); const names=new Set(Object.values(CAT.profiles).filter(p=>companyOk(profileCompany(p))).map(p=>p.name)); for(const a of Object.values(CAT.ads))if(companyOk(adCompany(a)))names.add(empName(empKey(a))); return cfg.main_agents.filter(n=>names.has(n)); }
 function pOrder(a,b){ const M = pcfg().main_agents, A = M.indexOf(a), B = M.indexOf(b); if(A>=0||B>=0){ if(A<0) return 1; if(B<0) return -1; return A-B; } return a.localeCompare(b,"ru"); }
 function promoData(days){
   const ex = new Set(pcfg().excluded_agents), daySet = new Set(days);
@@ -1157,7 +1178,7 @@ function vipProbePanel(){
   const probe=Object.keys(CUBE.days).sort().flatMap(d=>CUBE.days[d].vip_probe||[]).at(-1);
   if(!probe)return '<div class="panel sec"><h2>Отдельная VIP-выдача Куфара</h2><p class="note">Первый замер ещё не получен. Основная история остаётся доступной.</p></div>';
   if(!probe.ok)return '<div class="panel sec"><h2>Отдельная VIP-выдача Куфара</h2><p class="note">Последний запрос '+dtLocal(probe.at)+' не удался. Отсутствие результата не означает отключение VIP.</p></div>';
-  const rows=(probe.ads||[]).filter(x=>S.company==="all"||promoCompanyOk(x.id));
+  const rows=(probe.ads||[]).filter(x=>CAT.ads[x.id]?promoCompanyOk(x.id):S.companies===null&&!isCommonProfile(x.company));
   return '<div class="panel sec"><h2>Отдельная VIP-выдача Куфара · '+fmt(rows.length)+'</h2><p class="note">Замер '+dtLocal(probe.at)+' · '+(probe.complete?'получен полный ответ':'ответ может быть неполным')+'. VIP без подсветки: '+rows.filter(x=>!x.hl).length+'; VIP с подсветкой (пакет неизвестен): '+rows.filter(x=>x.hl).length+'. Вне основного списка компаний — отдельно, без изменения основной статистики.</p><div class="tbl-wrap"><table><thead><tr><th>Объявление</th><th>Компания</th><th>Подсветка</th><th>Основной обход</th></tr></thead><tbody>'+
     (rows.length?rows.map(x=>'<tr><td><a href="https://re.kufar.by/vi/'+esc(x.id)+'" target="_blank" rel="noopener noreferrer">'+esc(x.id)+'</a></td><td>'+esc(x.company||"—")+'</td><td>'+(x.hl?"Да":"Нет")+'</td><td>'+(x.main===null?'Не попало в выборку':x.main===1?'VIP':'Без VIP')+'</td></tr>').join(""):'<tr><td colspan="4" class="muted">VIP не обнаружены в этом ответе</td></tr>')+
     '</tbody></table></div></div>';
@@ -1359,7 +1380,7 @@ async function openAd(id){
   $("#drawerIn").innerHTML = `<button class="btn" id="closeDrawer" style="float:right">Закрыть</button>
     <h2 style="margin-right:90px">${esc(a.t)}</h2>
     ${a.img?`<img src="${esc(a.img)}" alt="" style="width:100%;max-height:260px;object-fit:cover;border-radius:10px">`:""}
-    <p>${esc(a.ad||"")}<br>${esc(a.seller||empName(empKey(a)))} · ${esc(CAT.companies[a.c]||"")}<br>
+    <p>${esc(a.ad||"")}<br>${esc(a.seller||empName(empKey(a)))} · ${esc(companyLabel(adCompany(a)))}<br>
     ${esc(a.r||"?")} комн. · ${fmt1(a.a)} м² · этаж ${esc(a.fl||"?")}/${esc(a.ft||"?")} · ${fmt(eur(a))} € · ${eur(a)&&a.a?fmt(eur(a)/a.a)+" €/м²":""}<br>
     ${a.yb?`Год постройки: ${esc(a.yb)}<br>`:""}Размещено: ${dtLocal(a.lt0||a.lt)} · последнее поднятие: ${dtLocal(a.lt)} · всего просмотров: ${fmt(a.v)} · открытий номера: ${fmt(a.p)}<br>
     ${firstLine}${crossed ? " Замер сделан после полуночи. Распределение этого прироста по суткам оценочное." : ""}<br>
@@ -1588,7 +1609,7 @@ function fsRows(allPeriods=false, allCompanies=false){
     const a = CAT.ads[id] || record.a || {};
     const t=Number(record.t||0), day=dayOfTs(t), h=FS.hours;
     if(!t || (selected && !selected.has(day)) || !a || (S.newOnly&&!a.nw)) continue;
-    if(!allCompanies && S.company!=="all" && a.c!==S.company) continue;
+    if(!allCompanies && !companyOk(adCompany(a))) continue;
     if(!allCompanies && S.emps.size && !S.emps.has(empKey(a))) continue;
     // Исключаем продвижение в рассматриваемые первые часы.
     if(a.pb4 || a.rb || (a.fv && a.fv<=t+h*3600) || (a.fh && a.fh<=t+h*3600)) continue;
@@ -1742,15 +1763,15 @@ function renderControls(){
   const P = [["today","Сегодня"],["yesterday","Вчера"],["7","7 дней"],["30","30 дней"],["90","90 дней"],["all","Всё время"],["custom","Свой период"]];
   $("#periods").innerHTML = `<span class="lbl">Период</span>` + P.map(([k,l]) => `<button class="chip" data-period="${k}" aria-pressed="${S.period===k}">${l}</button>`).join("");
   $("#customRow").hidden = S.period !== "custom";
-  $("#companies").innerHTML = [["all","Все"], ...Object.entries(CAT.companies)].map(([k,l]) => `<button class="chip" data-company="${k}" aria-pressed="${S.company===k}">${esc(l)}</button>`).join(" ");
+  $("#companies").innerHTML = [["all","Все"], ...Object.entries(companyOptions())].map(([k,l]) => `<button class="chip" data-company="${esc(k)}" aria-pressed="${k==="all"?S.companies===null:S.companies!==null&&S.companies.has(k)}">${esc(l)}</button>`).join(" ");
   $("#tabs").innerHTML = TABS.map(([k,l]) => `<button class="tab" role="tab" data-tab="${k}" aria-selected="${S.tab===k}">${l}</button>`).join("");
   const P2 = Object.fromEntries(P);
-  $("#fsum").textContent = [P2[S.period], S.company!=="all" ? CAT.companies[S.company] : "", S.emps.size ? "сотрудников: "+S.emps.size : ""].filter(Boolean).join(" · ");
+  $("#fsum").textContent = [P2[S.period], S.companies!==null ? [...S.companies].map(companyLabel).filter(Boolean).join(" + ") : "", S.emps.size ? "сотрудников: "+S.emps.size : ""].filter(Boolean).join(" · ");
   $("#empBtn").textContent = (S.emps.size ? `Выбрано: ${S.emps.size}` : "Все сотрудники") + " ▾";
 }
 function renderEmpList(){
   const counts = new Map();
-  for(const [id,a] of Object.entries(CAT.ads)){ if(!a.act) continue; if(S.company!=="all" && a.c!==S.company) continue; const k = empKey(a); counts.set(k,(counts.get(k)||0)+1); }
+  for(const [id,a] of Object.entries(CAT.ads)){ if(!a.act) continue; if(!companyOk(adCompany(a))) continue; const k = empKey(a); counts.set(k,(counts.get(k)||0)+1); }
   const items = [...counts].sort((a,b) => b[1]-a[1]);
   $("#empList").innerHTML = `<input type="search" id="empQ" placeholder="Найти сотрудника" style="width:100%;margin-bottom:6px">
     <div id="empItems">${items.map(([k,n]) => `<label data-name="${esc(empName(k).toLowerCase())}"><input type="checkbox" data-emp-k="${esc(k)}" ${S.emps.has(k)?"checked":""}> ${esc(empName(k))} <span class="muted">${n}</span></label>`).join("")}</div>
@@ -1780,14 +1801,14 @@ document.addEventListener("click", ev => {
   const t = ev.target.closest("[data-period],[data-company],[data-tab],[data-sort],[data-sortdir],[data-ad],[data-emp],[data-more],#reset,#empBtn,#empClear,#closeDrawer");
   if(!t){ if(!ev.target.closest(".emp-box")) $("#empList").hidden = true; if(ev.target.id==="drawer") $("#drawer").style.display="none"; return; }
   if(t.dataset.period){ S.period = t.dataset.period; if(S.period==="custom" && !S.from){ S.to = todayStr(); S.from = addDays(S.to,-13); $("#dFrom").value=S.from; $("#dTo").value=S.to; } }
-  else if(t.dataset.company){ S.company = t.dataset.company; }
+  else if(t.dataset.company){ toggleCompany(t.dataset.company); S.emps.clear(); S.limit=60; $("#empList").hidden=true; }
   else if(t.dataset.tab){ S.tab = t.dataset.tab; S.limit = 60; if(S.tab==="fast") FAST_ERROR=false; }
   else if(t.dataset.sort){ const [tab,key] = t.dataset.sort.split(":"); const cur = S.sort[tab]; S.sort[tab] = {key, dir: cur && cur.key===key ? -cur.dir : -1}; }
   else if(t.dataset.sortdir){ const tab = t.dataset.sortdir, cur = S.sort[tab] || {key:"dp",dir:-1}; S.sort[tab] = {key:cur.key || "dp", dir:(cur.dir === 1 ? 1 : -1) * -1}; }
   else if(t.dataset.ad){ openAd(t.dataset.ad); return; }
   else if(t.dataset.emp){ S.emps = new Set([t.dataset.emp]); S.tab = "ads"; }
   else if(t.dataset.more){ S.limit += 60; }
-  else if(t.id === "reset"){ Object.assign(S, {period:"7", company:"all", emps:new Set(), newOnly:true, adStatus:"all", limit:60}); delete S.sort.emp; $("#newOnly").checked=true; }
+  else if(t.id === "reset"){ Object.assign(S, {period:"7", companies:null, emps:new Set(), newOnly:true, adStatus:"all", limit:60}); delete S.sort.emp; $("#newOnly").checked=true; }
   else if(t.id === "empBtn"){ const L = $("#empList"); if(L.hidden){ renderEmpList(); L.hidden = false; } else L.hidden = true; return; }
   else if(t.id === "empClear"){ S.emps.clear(); renderEmpList(); }
   else if(t.id === "closeDrawer"){ $("#drawer").style.display = "none"; return; }
@@ -1829,8 +1850,8 @@ document.addEventListener("mousemove", ev => {
   tip.textContent = t.dataset.tip; tip.style.display = "block";
   tip.style.left = Math.min(ev.clientX + 12, innerWidth - 270) + "px"; tip.style.top = (ev.clientY + 14) + "px";
 });
-function saveState(){ try{ localStorage.setItem("radar_f", JSON.stringify({period:S.period, tab:S.tab, company:S.company, newOnly:S.newOnly})); }catch(e){} }
-function loadState(){ try{ const x = JSON.parse(localStorage.getItem("radar_f")||"{}"); Object.assign(S, x); }catch(e){} }
+function saveState(){ try{ localStorage.setItem("radar_f", JSON.stringify({period:S.period, tab:S.tab, companies:S.companies===null?null:[...S.companies], newOnly:S.newOnly})); }catch(e){} }
+function loadState(){ try{ const x = JSON.parse(localStorage.getItem("radar_f")||"{}"); if(Array.isArray(x.companies))x.companies=new Set(x.companies); else x.companies=null; delete x.company; Object.assign(S, x); }catch(e){} }
 
 // ---------- старт
 (async function(){
@@ -1844,7 +1865,8 @@ function loadState(){ try{ const x = JSON.parse(localStorage.getItem("radar_f")|
     $("#view").innerHTML = `<div class="center">Не удалось загрузить данные. Проверьте ссылку или обновите страницу через минуту.</div>`;
     $("#status").textContent = "Нет данных"; $("#status").classList.add("warn"); return;
   }
-  S.company = Object.entries(CAT.companies).find(([key,label]) => String(label).trim() === "Этажи")?.[0] || "all";
+  const initialCompany = Object.entries(CAT.companies).find(([key,label]) => String(label).trim() === "Этажи")?.[0];
+  S.companies = initialCompany ? new Set([initialCompany]) : null;
   const rs = Object.values(CAT.ads).filter(a => a.pe && a.pu).map(a => a.pe/a.pu).sort((x,y)=>x-y);
   if(rs.length) EUR_RATE = rs[Math.floor(rs.length/2)];
   removeRobot();
