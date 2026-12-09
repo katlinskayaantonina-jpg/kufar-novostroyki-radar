@@ -1,0 +1,102 @@
+name: Remove expiration from existing raw history
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/remove-raw-expiration.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: collector
+  cancel-in-progress: false
+jobs:
+  migrate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests cryptography
+      - name: Confirm verified permanent archive and preserve exact bytes without expiration
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          RADAR_KEY: ${{ secrets.RADAR_KEY }}
+        run: |
+          python - <<'PY'
+          import sys,os,re,json,gzip,base64,hashlib,time,tempfile,subprocess
+          from pathlib import Path
+          import requests
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+          sys.path.insert(0,"collector")
+          from kv import KV,clean_token,API,NAMESPACE_TITLE
+          repo=os.environ["GITHUB_REPOSITORY"]
+          name="history-20261209T230742Z-3dfcc03db43d2c88.enc"
+          with tempfile.TemporaryDirectory() as d:
+              subprocess.run(["gh","release","download","radar-history-2026-12","-R",repo,"-p",name,"-D",d],check=True)
+              raw=Path(d,name).read_bytes()
+          digest=lambda b:hashlib.sha256(b).hexdigest()
+          assert raw[:4]==b"RPH1" and digest(raw).startswith("3dfcc03db43d2c88")
+          key=Scrypt(salt=raw[4:20],length=32,n=2**17,r=8,p=1).derive(os.environ["RADAR_KEY"].strip().encode())
+          p=json.loads(gzip.decompress(AESGCM(key).decrypt(raw[20:32],raw[32:],b"radar-permanent-history-v1")))
+          assert p["format"]==1 and len(p["raw_inventory"])>=65
+          for n,m in p["raw_inventory"].items():
+              b=base64.b64decode(p["data"][n],validate=True)
+              assert digest(b)==m["sha256"]
+          token=clean_token(os.environ["CLOUDFLARE_API_TOKEN"])
+          account=os.environ["CLOUDFLARE_ACCOUNT_ID"].strip()
+          base=f"{API}/accounts/{account}/storage/kv/namespaces"
+          headers={"Authorization":f"Bearer {token}"}
+          def get_json(url,params):
+              r=requests.get(url,headers=headers,params=params,timeout=30)
+              if not r.ok:raise RuntimeError(f"Read failed: HTTP {r.status_code}")
+              j=r.json()
+              if not j.get("success"):raise RuntimeError("Read failed")
+              return j
+          found=[];page=1
+          while True:
+              j=get_json(base,{"per_page":100,"page":page})
+              found += [n["id"] for n in j["result"] if n["title"]==NAMESPACE_TITLE]
+              if page >= (j.get("result_info") or {}).get("total_pages",1):break
+              page+=1
+          assert len(found)==1
+          ns=found[0];kv=KV(token=token,account=account,namespace_id=ns)
+          def inventory():
+              entries=[];cursor=None
+              while True:
+                  params={"prefix":"raw:","limit":1000}
+                  if cursor:params["cursor"]=cursor
+                  j=get_json(f"{base}/{ns}/keys",params)
+                  entries+=j["result"];cursor=(j.get("result_info") or {}).get("cursor")
+                  if not cursor:break
+              return {x["name"]:x for x in entries if re.fullmatch(r"raw:\d{4}-\d{2}-\d{2}",x["name"])}
+          before=inventory()
+          assert set(p["raw_inventory"])<=set(before),"Existing archived keys missing from KV"
+          changed=0;rows=0
+          for n,entry in sorted(before.items()):
+              if not entry.get("expiration"):continue
+              data=kv.get_bytes(n)
+              assert data is not None
+              original=json.loads(gzip.decompress(data) if data[:2]==b"\x1f\x8b" else data)
+              assert isinstance(original,list)
+              if n in p["raw_inventory"]:
+                  saved=base64.b64decode(p["data"][n],validate=True)
+                  archived=json.loads(gzip.decompress(saved) if saved[:2]==b"\x1f\x8b" else saved)
+                  assert original[:len(archived)]==archived,"Unexpected source changed since archive"
+              # No metadata should be dropped silently.
+              assert not entry.get("metadata"),"Unexpected KV metadata; manual review required"
+              kv.put_bytes(n,data)
+              assert kv.get_bytes(n)==data,"Readback bytes differ"
+              changed+=1;rows+=len(original)
+          for attempt in range(7):
+              after=inventory()
+              expiring=[n for n,x in after.items() if x.get("expiration")]
+              if not expiring and set(before)<=set(after):break
+              time.sleep(10)
+          else:raise RuntimeError("Expiration still present or key missing")
+          print(json.dumps({"verified":True,"raw_keys_before":len(before),"raw_keys_after":len(after),"expiration_removed":changed,"remaining_expiration":len(expiring),"rows_readback_verified":rows,"deleted_keys":0}))
+          PY
