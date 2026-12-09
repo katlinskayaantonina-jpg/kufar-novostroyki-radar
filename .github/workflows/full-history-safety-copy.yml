@@ -1,0 +1,152 @@
+name: Full encrypted history safety copy
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/full-history-safety-copy.yml"]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: full-history-safety-copy
+  cancel-in-progress: false
+jobs:
+  archive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests cryptography
+      - name: Read existing data and encrypt all currently available history
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          RADAR_KEY: ${{ secrets.RADAR_KEY }}
+        run: |
+          python - <<'PY'
+          import sys, os, json, gzip, hashlib, base64, time, re, concurrent.futures
+          import requests
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+          sys.path.insert(0,"collector")
+          from kv import KV, clean_token, API, NAMESPACE_TITLE
+          token=clean_token(os.environ["CLOUDFLARE_API_TOKEN"])
+          account=os.environ["CLOUDFLARE_ACCOUNT_ID"].strip()
+          secret=os.environ["RADAR_KEY"].strip()
+          if len(secret)<24: raise RuntimeError("Backup requires strong existing secret")
+          base=f"{API}/accounts/{account}/storage/kv/namespaces"
+          headers={"Authorization":f"Bearer {token}"}
+          def get_json(url,params):
+              r=requests.get(url,headers=headers,params=params,timeout=30)
+              if not r.ok: raise RuntimeError(f"Read failed: HTTP {r.status_code}")
+              j=r.json()
+              if not j.get("success"): raise RuntimeError("Read failed")
+              return j
+          found=[]; page=1
+          while True:
+              j=get_json(base,{"per_page":100,"page":page})
+              found += [n["id"] for n in j["result"] if n["title"]==NAMESPACE_TITLE]
+              if page >= (j.get("result_info") or {}).get("total_pages",1): break
+              page+=1
+          if len(found)!=1: raise RuntimeError("Expected exactly one existing namespace")
+          ns=found[0]; kv=KV(token=token,account=account,namespace_id=ns)
+          def list_raw():
+              entries=[]; cursor=None
+              while True:
+                  params={"prefix":"raw:","limit":1000}
+                  if cursor: params["cursor"]=cursor
+                  j=get_json(f"{base}/{ns}/keys",params)
+                  entries+=j["result"]
+                  cursor=(j.get("result_info") or {}).get("cursor")
+                  if not cursor: break
+              return {x["name"]:x.get("expiration") for x in entries if re.fullmatch(r"raw:\d{4}-\d{2}-\d{2}",x["name"])}
+          def decode(b):
+              return json.loads(gzip.decompress(b) if b[:2]==b"\x1f\x8b" else b)
+          def get(name):
+              b=KV(token=token,account=account,namespace_id=ns).get_bytes(name)
+              if not b: raise RuntimeError("Missing dataset "+name)
+              return name,b
+          core=("catalog","cube","status","state","fast")
+          for attempt in range(3):
+              before=kv.get_bytes("status"); entries=list_raw()
+              if not before or not entries: raise RuntimeError("Missing status or raw inventory")
+              with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+                  data=dict(pool.map(get,[*core,*sorted(entries)]))
+              after=kv.get_bytes("status")
+              status=decode(data["status"]); state=decode(data["state"]); cat=decode(data["catalog"])
+              if before==after==data["status"] and entries==list_raw() and state.get("last_run")==cat.get("generated")==status.get("last_run"):
+                  break
+              print("Snapshot changed during read; retrying safely")
+              time.sleep(10)
+          else: raise RuntimeError("No consistent collection snapshot")
+          manifest={}
+          for name,b in data.items():
+              obj=decode(b)
+              if name.startswith("raw:"):
+                  if not isinstance(obj,list): raise RuntimeError("Invalid raw dataset")
+                  manifest[name]={"sha256":hashlib.sha256(b).hexdigest(),"bytes":len(b),"rows":len(obj),"expiration":entries[name]}
+              else:
+                  if not isinstance(obj,dict): raise RuntimeError("Invalid core dataset")
+                  manifest[name]={"sha256":hashlib.sha256(b).hexdigest(),"bytes":len(b)}
+          payload=gzip.compress(json.dumps({"format":1,"manifest":manifest,"data":{k:base64.b64encode(v).decode() for k,v in data.items()}},separators=(",",":")).encode(),compresslevel=6)
+          salt,nonce=os.urandom(16),os.urandom(12)
+          key=Scrypt(salt=salt,length=32,n=2**17,r=8,p=1).derive(secret.encode())
+          cipher=AESGCM(key)
+          encrypted=b"RADHF1"+salt+nonce+cipher.encrypt(nonce,payload,b"radar-full-history-v1")
+          assert cipher.decrypt(nonce,encrypted[34:],b"radar-full-history-v1")==payload
+          os.makedirs("backup",exist_ok=True)
+          open("backup/full-history-v1.enc","wb").write(encrypted)
+          print(json.dumps({"datasets":len(data),"raw_days":len(entries),"raw_rows":sum(x.get("rows",0) for x in manifest.values()),"encrypted_bytes":len(encrypted),"ciphertext_sha256":hashlib.sha256(encrypted).hexdigest()}))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: radar-full-history-encrypted
+          path: backup/full-history-v1.enc
+          retention-days: 90
+          if-no-files-found: error
+  readback:
+    needs: archive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -q cryptography
+      - uses: actions/download-artifact@v4
+        with:
+          name: radar-full-history-encrypted
+          path: backup
+      - name: Verify the independently downloaded artifact
+        env:
+          RADAR_KEY: ${{ secrets.RADAR_KEY }}
+        run: |
+          python - <<'PY'
+          import os,json,gzip,base64,hashlib
+          from pathlib import Path
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+          raw=Path("backup/full-history-v1.enc").read_bytes()
+          assert raw[:6]==b"RADHF1"
+          key=Scrypt(salt=raw[6:22],length=32,n=2**17,r=8,p=1).derive(os.environ["RADAR_KEY"].strip().encode())
+          package=json.loads(gzip.decompress(AESGCM(key).decrypt(raw[22:34],raw[34:],b"radar-full-history-v1")))
+          assert package["format"]==1
+          manifest,data=package["manifest"],package["data"]
+          assert set(manifest)==set(data)
+          assert {"catalog","cube","status","state","fast"}<=set(data)
+          count=0; rows=0
+          for name,value in data.items():
+              b=base64.b64decode(value,validate=True)
+              m=manifest[name]
+              assert len(b)==m["bytes"] and hashlib.sha256(b).hexdigest()==m["sha256"]
+              obj=json.loads(gzip.decompress(b) if b[:2]==b"\x1f\x8b" else b)
+              if name.startswith("raw:"):
+                  assert isinstance(obj,list) and len(obj)==m["rows"]
+                  count+=1;rows+=len(obj)
+              else: assert isinstance(obj,dict)
+          assert count>0
+          print(json.dumps({"verified":True,"datasets":len(data),"raw_days":count,"raw_rows":rows,"ciphertext_sha256":hashlib.sha256(raw).hexdigest(),"production_writes":0}))
+          PY
