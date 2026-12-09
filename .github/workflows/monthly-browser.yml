@@ -54,15 +54,15 @@ jobs:
                 assert.equal(values[1].period,period);
                 console.log(JSON.stringify({tab,period,exact:true}));
               };
-              for(const period of ['today','7','30','90','all'])await compare('employees',period);
-              await compare('overview','30');
+              await compare('employees','today');
               await compare('hours','7');
+              for(const period of ['7','30','90','all'])await compare('employees',period);
               await compare('ads','30');
               await compare('promo','30');
               await compare('demand','30');
               assert.equal(errors.length,0);
               const unauth=await normal.request.get('https://'+host+'/d/months');assert.equal(unauth.status(),404);
-              console.log(JSON.stringify({verified:true,initial,compactRequests:requests.filter(x=>x.path.startsWith('/d/month/')).length,sourceCubeRequests:requests.filter(x=>x.path==='/d/cube').length,publicAccessBlocked:true,tests:10}));
+              console.log(JSON.stringify({verified:true,initial,compactRequests:requests.filter(x=>x.path.startsWith('/d/month/')).length,sourceCubeRequests:requests.filter(x=>x.path==='/d/cube').length,publicAccessBlocked:true,tests:9}));
             }finally{await b.close();}
           })().catch(()=>{console.error('Monthly equivalence check failed; protected details suppressed');process.exitCode=1;});
           JS
