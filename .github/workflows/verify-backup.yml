@@ -1,0 +1,56 @@
+name: verify-radar-backup
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["encrypted-radar-backup"]
+    types: [completed]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -q cryptography
+      - name: Download stored archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -eu
+          if [ -z "$RUN_ID" ]; then
+            RUN_ID=$(gh run list -R "$GITHUB_REPOSITORY" -w encrypted-radar-backup -s success -L 1 --json databaseId --jq '.[0].databaseId')
+          fi
+          gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n radar-encrypted-backup -D backup
+      - name: Verify actual restore in memory
+        env:
+          RADAR_KEY: ${{ secrets.RADAR_KEY }}
+        run: |
+          python - <<'PY'
+          import os, json, gzip, base64
+          from pathlib import Path
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+          raw=Path("backup/radar-v1.enc").read_bytes()
+          assert raw[:6]==b"RADAR1"
+          key=Scrypt(salt=raw[6:22],length=32,n=2**17,r=8,p=1).derive(os.environ["RADAR_KEY"].strip().encode())
+          payload=AESGCM(key).decrypt(raw[22:34],raw[34:],b"radar-backup-v1")
+          data=json.loads(gzip.decompress(payload))
+          assert set(data)=={"catalog","cube","status","state","fast"}
+          restored={}
+          for name, value in data.items():
+              b=base64.b64decode(value,validate=True)
+              restored[name]=json.loads(gzip.decompress(b) if b[:2]==b"\x1f\x8b" else b)
+          assert isinstance(restored["catalog"]["ads"],dict)
+          assert isinstance(restored["catalog"]["profiles"],dict)
+          assert isinstance(restored["cube"]["days"],dict)
+          assert isinstance(restored["state"]["ads"],dict)
+          assert isinstance(restored["fast"]["ads"],dict)
+          assert restored["status"]["last_run"]>0
+          print("Stored archive restored successfully; all five datasets verified. No production writes.")
+          PY
