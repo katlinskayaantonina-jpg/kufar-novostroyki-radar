@@ -74,16 +74,19 @@ const { chromium } = require('playwright');
     if (!choose('active')) return {missingFilter:true};
     const active = [...document.querySelectorAll('.acard')];
     const activeOK = active.every(c => c.querySelector('.badge.status-active') && !c.querySelector('.badge.status-removed'));
+    if (!choose('checking')) return {missingFilter:true};
+    const checking = [...document.querySelectorAll('.acard')];
+    const checkingOK = checking.every(c => c.querySelector('.badge.status-checking') && !c.querySelector('.badge.status-active'));
     if (!choose('removed')) return {missingFilter:true};
     const removed = [...document.querySelectorAll('.acard')];
     const removedOK = removed.every(c => c.querySelector('.badge.status-removed') && !c.querySelector('.badge.status-active'));
     if (!choose('all')) return {missingFilter:true};
     const all = [...document.querySelectorAll('.acard')];
-    const allHaveStatus = all.every(c => c.querySelector('.badge.status-active,.badge.status-removed,.badge.status-unknown'));
-    return {activeCount:active.length,activeOK,removedCount:removed.length,removedOK,allCount:all.length,allHaveStatus};
+    const allHaveStatus = all.every(c => c.querySelector('.badge.status-active,.badge.status-removed,.badge.status-unknown,.badge.status-checking'));
+    return {activeCount:active.length,activeOK,checkingCount:checking.length,checkingOK,removedCount:removed.length,removedOK,allCount:all.length,allHaveStatus};
   });
   out.ad_status_probe = adStatusProbe;
-  if (adStatusProbe.missingFilter || !adStatusProbe.activeCount || !adStatusProbe.removedCount || !adStatusProbe.activeOK || !adStatusProbe.removedOK || !adStatusProbe.allHaveStatus) {
+  if (adStatusProbe.missingFilter || !adStatusProbe.activeCount || !adStatusProbe.removedCount || !adStatusProbe.activeOK || !adStatusProbe.checkingOK || !adStatusProbe.removedOK || !adStatusProbe.allHaveStatus) {
     errs.push('Ad status filter/badge regression: ' + JSON.stringify(adStatusProbe));
   }
   console.log(`::notice title=ui::${JSON.stringify(out)}`);

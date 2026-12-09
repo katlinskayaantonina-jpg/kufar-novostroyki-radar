@@ -29,6 +29,7 @@ import requests
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from kv import KV  # noqa: E402
 import geo  # noqa: E402
+from listing_status import observe_absence, confirm_missing, probe_missing_details  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 TZ = timezone(timedelta(hours=3))  # Минск, без перехода на летнее время
@@ -693,6 +694,7 @@ def main() -> int:
     log("Шаг 2: ленты профилей")
     full_feeds = bootstrap or (run_ts - int(state.get("last_full_feeds") or 0) > 20 * 3600)
     feed_seen: set[str] = set()
+    complete_profiles: set[str] = set()
     ad_profile: dict[str, str] = {}
     feed_ok = True
     feed_deadline = time.monotonic() + PROFILE_BUDGET_SECONDS
@@ -716,6 +718,8 @@ def main() -> int:
                 {"atid": pid, "typ": "sell", "prn": "1000", "sort": "lst.d"},
                 max_pages=120, stop=stop, deadline=feed_deadline,
             )
+            if reached_end:
+                complete_profiles.add(pid)
             if full_feeds and not reached_end:
                 feed_ok = False
         except FeedDeadline:
@@ -812,22 +816,41 @@ def main() -> int:
         s["pid"] = pid
         s["ls"] = run_ts
         s["act"] = 1
-        s.pop("miss", None)
+        for k in ("miss", "suspect", "gone_at", "gone_source", "direct_status", "direct_checked_at"):
+            s.pop(k, None)
         if pid and pid not in profiles:
             profiles[pid] = {"company": company, "name": "", "auto": 1}
 
-    # снятые объявления: только если выдача района прошла целиком
-    if district_complete:
-        for aid, s in ads_state.items():
-            if not s.get("act") or aid in current:
-                continue
-            in_district_mark = s.get("dist") == DISTRICT_CODE
-            if in_district_mark or (full_feeds and feed_ok and aid not in feed_seen):
-                # постраничная выдача иногда «теряет» объявление на один обход — ждём два подряд
-                s["miss"] = int(s.get("miss") or 0) + 1
-                if s["miss"] >= 2:
-                    s["act"] = 0
-                    ev(aid, "gone")
+    # Status is independent of historical metrics. One verified absence is uncertain;
+    # two consecutive observations of absence in a covered source confirm removal.
+    # An old active flag alone is never proof of current availability.
+    detail_candidates = {}
+    seen_any = district_ids | feed_seen | set(current)
+    for aid, s in ads_state.items():
+        if not s.get("act") or aid in current:
+            continue
+        seen_elsewhere = aid in seen_any
+        district_covered = district_complete and bool(district_ids) and s.get("dist") == DISTRICT_CODE
+        profile_covered = bool(s.get("pid") and s["pid"] in complete_profiles)
+        covered = (district_covered or profile_covered) and not seen_elsewhere
+        if observe_absence(s, run_ts, covered=covered, seen_elsewhere=seen_elsewhere):
+            confirm_missing(s, run_ts, "inventory")
+            ev(aid, "gone")
+        elif s.get("suspect") and not seen_elsewhere:
+            detail_candidates[aid] = s
+
+    # Bounded, read-only detail checks for suspected ads outside fully scanned sources.
+    # Explicit same-URL 404/410 is accepted only with successful active controls.
+    STATS["status_checking_candidates"] = len(detail_candidates)
+    if detail_candidates and current:
+        controls = sorted(current, key=lambda aid: current[aid].get("lt") or 0, reverse=True)[:3]
+        checked = probe_missing_details(detail_candidates, controls, run_ts, headers=H, stats=STATS)
+        for aid in checked:
+            s = ads_state[aid]
+            if s.get("act") and aid not in current:
+                confirm_missing(s, run_ts, "detail")
+                ev(aid, "gone")
+    STATS["status_checking"] = sum(1 for s in ads_state.values() if s.get("act") and s.get("suspect"))
     STATS["events"] = len(events)
 
     # --- 4. уточнение продавцов для объявлений без профиля
@@ -1030,7 +1053,7 @@ def main() -> int:
     size_cube = kv.put_json("cube", cube)
 
     catalog_fields = ("c", "pid", "cn", "t", "r", "yb", "a", "fl", "ft", "pu", "pe", "ad", "lt", "lt0", "fs", "ls", "act", "fv", "fh", "pb4",
-                      "img", "ni", "hl", "pp", "rb", "nw", "v", "p")
+                      "img", "ni", "hl", "pp", "rb", "nw", "v", "p", "miss", "suspect", "gone_at", "gone_source", "direct_status", "direct_checked_at")
     catalog = {
         "generated": run_ts,
         "companies": {k: c["label"] for k, c in companies.items()},

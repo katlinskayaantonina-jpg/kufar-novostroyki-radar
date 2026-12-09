@@ -96,6 +96,8 @@ td.title{white-space:normal;min-width:220px;max-width:360px}
 .badge.status-active{background:#e4f3e9;color:#17633b;border-color:transparent;font-weight:650}
 .badge.status-removed{background:#fbe7e7;color:#9b3030;border-color:transparent;font-weight:650}
 .badge.status-unknown{background:var(--surface-2);color:var(--ink-3);border-color:var(--line)}
+.badge.status-checking{background:#fff0d6;color:#805000;border-color:#ecd2a2;font-weight:650}
+:root[data-theme="dark"] .badge.status-checking{background:#463518;color:#ffd88a;border-color:#74572b}
 :root[data-theme="dark"] .badge.status-active{background:#1d3a2a;color:#a8e4bc}
 :root[data-theme="dark"] .badge.status-removed{background:#452323;color:#ffb5b5}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .badge.status-active{background:#1d3a2a;color:#a8e4bc}:root:not([data-theme="light"]) .badge.status-removed{background:#452323;color:#ffb5b5}}
@@ -434,6 +436,7 @@ async function loadSnapshot(){
     const v=await Promise.all([getJSON("catalog"),getJSON("cube"),getJSON("status")]);
     if(!validSnapshot(v))throw Error("Invalid snapshot");
     snapshotStore("write",v).catch(()=>{});
+    usingSavedSnapshot=false;
     return v;
   }catch(error){
     const v=await snapshotStore("read").catch(()=>null);
@@ -617,7 +620,7 @@ function kpi(v,k,h){ return `<div class="kpi"><div class="v">${v}</div><div clas
 function viewOverview(A){
   const ads = CAT.ads;
   let dv=0, dp=0; for(const x of A.per.values()){ dv += x.dv; dp += x.dp; }
-  const active = Object.entries(ads).filter(([id,a]) => a.act && adOk(id,a)).length;
+  const active = Object.entries(ads).filter(([id,a]) => adStatusKey(a)==="active" && adOk(id,a)).length;
   const cnt = t => A.events.filter(e => e[2] === t).length;
   const promoOn = A.events.filter(e => e[2].startsWith("promo_") && e[4]).length;
   const labels = A.byDay.map(x => x.d.slice(8,10)+"."+x.d.slice(5,7));
@@ -692,14 +695,19 @@ function promoBadges(a,id){
   return s;
 }
 function adStatusKey(a){
-  if(a && (a.act===1 || a.act===true || a.act==="1")) return "active";
   if(a && (a.act===0 || a.act===false || a.act==="0")) return "removed";
+  if(a && (a.act===1 || a.act===true || a.act==="1")){
+    const last=Number(a.ls), generated=Number(CAT?.generated);
+    if(Number(a.miss)>0 || a.suspect || !last || (generated && generated-last>90*60)) return "checking";
+    return "active";
+  }
   return "unknown";
 }
 function statusBadge(a){
   const status=adStatusKey(a);
-  if(status==="active") return `<span class="badge status-active" title="По последнему полному обходу объявление размещено">Актуальное</span>`;
-  if(status==="removed") return `<span class="badge status-removed" title="Объявление отсутствовало в двух последовательных полных обходах">Снято</span>`;
+  if(status==="active") return `<span class="badge status-active" title="Объявление подтверждено недавним обходом; это не проверка в реальном времени">Актуальное</span>`;
+  if(status==="checking") return `<span class="badge status-checking" title="Отсутствует в проверенной выдаче либо давно не подтверждено. Последний раз найдено: ${dtLocal(a.ls)}">Проверяется</span>`;
+  if(status==="removed") return `<span class="badge status-removed" title="${a.gone_source==="detail"?"Страница Kufar вернула 404/410; доступность площадки подтверждена контрольным объявлением":"Объявление отсутствовало в двух последовательных проверенных обходах"}">Снято</span>`;
   return `<span class="badge status-unknown" title="В каталоге нет подтверждённого статуса">Статус неизвестен</span>`;
 }
 function adCard(r, mode, opts){
@@ -709,7 +717,8 @@ function adCard(r, mode, opts){
   let dates = `Размещено ${dtLocal(r.placed)}`;
   if(r.lastRaise) dates += ` · поднято ${dtLocal(r.lastRaise)}`;
   if(mode === "promo" && (a.fv||a.fh)) dates = `Реклама с ${dtLocal(Math.min(a.fv||Infinity, a.fh||Infinity))} · ` + (r.lastRaise ? `поднято ${dtLocal(r.lastRaise)}` : `размещено ${dtLocal(r.placed)}`);
-  if(adStatusKey(a)==="removed") dates += ` · <b>снято ${dtLocal(a.ls)}</b>`;
+  if(adStatusKey(a)==="removed") dates += ` · <b>снято ${dtLocal(a.gone_at||a.ls)}</b>`;
+  if(adStatusKey(a)==="checking") dates += ` · последний раз найдено ${dtLocal(a.ls)}`;
   return `<div class="acard ${ownBoriskina ? "own-boriskina" : ""}" data-ad="${r.id}" tabindex="0">
     ${a.img ? `<img loading="lazy" src="${esc(a.img)}" alt="">` : `<div class="noimg"></div>`}
     <div class="ab">
@@ -740,7 +749,7 @@ function sortSelect(tab, def){
   </div>`;
 }
 function adStatusSelect(){
-  const options = [["all","Все статусы"],["active","Актуальные"],["removed","Снятые"],["unknown","Без статуса"]];
+  const options = [["all","Все статусы"],["active","Актуальные"],["checking","Проверяются"],["removed","Снятые"],["unknown","Без статуса"]];
   const cur = S.adStatus || "all";
   return `<select class="ad-status-select" data-adstatus aria-label="Фильтр по статусу объявления">${options.map(([k,l]) => `<option value="${k}" ${k===cur?"selected":""}>${l}</option>`).join("")}</select>`;
 }
@@ -763,7 +772,7 @@ function viewAds(A){
   ${fresh.length ? cardGrid(fresh,"ads") : `<p class="muted">В выбранном периоде новых объявлений нет.</p>`}
   <h3 class="sec">Размещены до выбранного периода · ${fmt(older.length)}</h3>
   ${cardGrid(older,"ads")}
-  <p class="note">В списке — актуальные объявления и снятые, у которых были просмотры или события в выбранном периоде. Статус определяется по полным обходам: временное отсутствие в неполной выдаче не помечается как снятие. Объявление получает статус «Снято» после двух последовательных полных обходов без него. Цифры просмотров и открытий — прирост за выбранный период. 🚀 — быстрый старт: в первые сутки после размещения набрало больше, чем 85–90% других объявлений. Нажмите на карточку — история по дням.</p>`;
+  <p class="note">В списке — актуальные объявления и снятые, у которых были просмотры или события в выбранном периоде. Статус определяется по проверенным обходам. После первого подтверждённого отсутствия либо если объявление не найдено более 90 минут, оно переходит в «Проверяется». Снятие подтверждается двумя обходами соответствующей выдачи либо прямым ответом 404/410 страницы Kufar при успешной проверке контрольного объявления. Ошибки сети не считаются снятием. Цифры просмотров и открытий — прирост за выбранный период. 🚀 — быстрый старт: в первые сутки после размещения набрало больше, чем 85–90% других объявлений. Нажмите на карточку — история по дням.</p>`;
 }
 
 // ---------- сотрудники
@@ -771,7 +780,7 @@ function viewEmployees(A){
   const ads = CAT.ads, m = new Map();
   const newSet = new Set(A.events.filter(e => e[2]==="new").map(e => e[1]));   // размещены в выбранном периоде
   const get = k => { if(!m.has(k)) m.set(k,{k, name:empName(k), confirmed:k.startsWith("p:"), company:"", active:0, newc:0, nv:0, np:0, ov:0, op:0, dv:0, dp:0, raises:0, promo:0, ph:new Array(24).fill(0)}); return m.get(k); };
-  for(const [id,a] of Object.entries(ads)){ if(!adOk(id,a)) continue; const e = get(empKey(a)); e.company = companyLabel(adCompany(a)); if(a.act) e.active++; }
+  for(const [id,a] of Object.entries(ads)){ if(!adOk(id,a)) continue; const e = get(empKey(a)); e.company = companyLabel(adCompany(a)); if(adStatusKey(a)==="active") e.active++; }
   for(const id of newSet){ const a = ads[id]; if(adOk(id,a)) get(empKey(a)).newc++; }
   for(const [id,x] of A.per){ const a = ads[id]; const e = get(empKey(a)); e.dv += x.dv; e.dp += x.dp;
     if(newSet.has(id)){ e.nv += x.dv; e.np += x.dp; } else { e.ov += x.dv; e.op += x.dp; }
@@ -1414,7 +1423,7 @@ async function openAd(id){
     ${esc(a.r||"?")} комн. · ${fmt1(a.a)} м² · этаж ${esc(a.fl||"?")}/${esc(a.ft||"?")} · ${fmt(eur(a))} € · ${eur(a)&&a.a?fmt(eur(a)/a.a)+" €/м²":""}<br>
     ${a.yb?`Год постройки: ${esc(a.yb)}<br>`:""}Размещено: ${dtLocal(a.lt0||a.lt)} · последнее поднятие: ${dtLocal(a.lt)} · всего просмотров: ${fmt(a.v)} · открытий номера: ${fmt(a.p)}<br>
     ${firstLine}${crossed ? " Замер сделан после полуночи. Распределение этого прироста по суткам оценочное." : ""}<br>
-    ${promoBadges(a,id)} ${a.act?"":"<b>Снято с публикации</b>"}</p>
+    ${promoBadges(a,id)} ${statusBadge(a)}</p>
     <p><a href="https://re.kufar.by/vi/${esc(id)}" target="_blank" rel="noopener noreferrer">Открыть на Kufar ↗</a></p>
     ${!CAT.ads[id] ? `<p class="note">Снятое объявление сохранено в архиве быстрых стартов. Дневная история старше срока хранения основного отчёта может быть недоступна.</p>` : ""}<h2>Просмотры по дням</h2>${barChart(series.map(x=>x[1][0]), lab, "bar-v")}
     <h2>Открытия номера по дням</h2>${barChart(series.map(x=>x[1][1]), lab, "bar-p")}
@@ -1801,7 +1810,7 @@ function renderControls(){
 }
 function renderEmpList(){
   const counts = new Map();
-  for(const [id,a] of Object.entries(CAT.ads)){ if(!a.act) continue; if(!companyOk(adCompany(a))) continue; const k = empKey(a); counts.set(k,(counts.get(k)||0)+1); }
+  for(const [id,a] of Object.entries(CAT.ads)){ if(adStatusKey(a)!=="active") continue; if(!companyOk(adCompany(a))) continue; const k = empKey(a); counts.set(k,(counts.get(k)||0)+1); }
   const items = [...counts].sort((a,b) => b[1]-a[1]);
   $("#empList").innerHTML = `<input type="search" id="empQ" placeholder="Найти сотрудника" style="width:100%;margin-bottom:6px">
     <div id="empItems">${items.map(([k,n]) => `<label data-name="${esc(empName(k).toLowerCase())}"><input type="checkbox" data-emp-k="${esc(k)}" ${S.emps.has(k)?"checked":""}> ${esc(empName(k))} <span class="muted">${n}</span></label>`).join("")}</div>
@@ -1883,23 +1892,15 @@ document.addEventListener("mousemove", ev => {
 function saveState(){ try{ localStorage.setItem("radar_f", JSON.stringify({period:S.period, tab:S.tab, companies:S.companies===null?null:[...S.companies], newOnly:S.newOnly})); }catch(e){} }
 function loadState(){ try{ const x = JSON.parse(localStorage.getItem("radar_f")||"{}"); if(Array.isArray(x.companies))x.companies=new Set(x.companies); else x.companies=null; delete x.company; Object.assign(S, x); }catch(e){} }
 
-// ---------- старт
-(async function(){
-  // Всегда используем стартовые фильтры при загрузке страницы.
-  if(!TABS.some(t => t[0] === S.tab)) S.tab = "employees";
-  if(innerWidth < 640) $("#fbox").open = false;
-  $("#newOnly").checked = S.newOnly;
-  try{
-    [CAT, CUBE, STATUS] = await loadSnapshot();
-  }catch(e){
-    $("#view").innerHTML = `<div class="center">Не удалось загрузить данные. Проверьте ссылку или обновите страницу через минуту.</div>`;
-    $("#status").textContent = "Нет данных"; $("#status").classList.add("warn"); return;
-  }
-  const initialCompany = Object.entries(CAT.companies).find(([key,label]) => String(label).trim() === "Этажи")?.[0];
-  S.companies = initialCompany ? new Set([initialCompany]) : null;
+let refreshBusy=false, lastRefreshCheck=0, refreshError="";
+function applyCatalogData(){
   const rs = Object.values(CAT.ads).filter(a => a.pe && a.pu).map(a => a.pe/a.pu).sort((x,y)=>x-y);
   if(rs.length) EUR_RATE = rs[Math.floor(rs.length/2)];
   removeRobot();
+  FAST=null; PKG_CACHE=null; PROMO_ON=null; VIP_EVENT_INDEX=null; X13_WINDOWS=null;
+  if(!FAST_PENDING){FAST_READY=false;FAST_ERROR=false;}
+}
+function updateInventoryHeader(){
   const stats = STATUS.stats || {};
   const inventoryComplete = STATUS.inventory_complete ?? (STATUS.district_complete === true && STATUS.feeds_ok === true && !stats.extra_err && !stats.extra_budget_skipped);
   const inventoryAt = STATUS.last_inventory_full || (inventoryComplete ? STATUS.last_run : STATUS.last_full);
@@ -1914,14 +1915,62 @@ function loadState(){ try{ const x = JSON.parse(localStorage.getItem("radar_f")|
   if (hasCoverage && attempted > 0) label += " · Счётчики: " + measured.toLocaleString("ru-RU") + " из " + attempted.toLocaleString("ru-RU")
     + (measured < attempted ? " (нет данных: " + (attempted - measured).toLocaleString("ru-RU") + ")" : "");
   if (hasCoverage && attempted === 0) label += " · Нет счётчиков к замеру";
-  if (STATUS.quality !== "full" || !inventoryComplete) statusEl.classList.add("warn");
+  statusEl.classList.toggle("warn", STATUS.quality !== "full" || !inventoryComplete);
   const h = new Date(Date.now()+TZ_OFF).getUTCHours();
   if (age !== null && age > 2 && h >= 9) { statusEl.classList.add("warn"); label += " — объявления давно не обновлялись полностью"; }
   if(usingSavedSnapshot){statusEl.classList.add("warn");label="Резервные данные · "+label+" · Обновление недоступно";}
+  if(refreshError){statusEl.classList.add("warn");label += " · Автообновление: "+refreshError;}
   statusEl.textContent = label;
   statusEl.title = "Последний сбор со всеми запланированными измерениями: " + (STATUS.last_full ? dtLocal(STATUS.last_full) : "не подтверждён")
     + ". Отсутствующие измерения не считаются нулевыми.";
+}
+async function checkForUpdates(){
+  if(!CAT || document.hidden || refreshBusy || Date.now()-lastRefreshCheck<15000)return;
+  refreshBusy=true;lastRefreshCheck=Date.now();
+  try{
+    const status=await getJSON("status");
+    if(!status?.last_run)throw Error("неверный ответ статуса");
+    if(status.quality==="error"){
+      if(status.last_run>=STATUS.last_run)STATUS=status;
+      refreshError="сбор завершился ошибкой";return;
+    }
+    if(!usingSavedSnapshot && Number(status.last_run)<=Number(CAT.generated)){
+      if(Number(status.last_run)>=Number(STATUS.last_run))STATUS=status;
+      refreshError="";return;
+    }
+    const [cat,cube,confirmed]=await Promise.all([getJSON("catalog"),getJSON("cube"),getJSON("status")]);
+    if(!validSnapshot([cat,cube,confirmed]) || Number(confirmed.last_run)!==Number(status.last_run)
+      || Number(cat.generated)!==Number(confirmed.last_run) || Number(cat.generated)<Number(CAT.generated)
+      || confirmed.quality==="error")throw Error("новый снимок ещё не полностью доступен");
+    const v=[cat,cube,confirmed];
+    snapshotStore("write",v).catch(()=>{});
+    const y=window.scrollY;
+    [CAT,CUBE,STATUS]=v;usingSavedSnapshot=false;refreshError="";
+    applyCatalogData();
+    render();window.scrollTo(0,y);
+  }catch(e){refreshError="не удалось проверить свежие данные";}
+  finally{refreshBusy=false;updateInventoryHeader();}
+}
+// ---------- старт
+(async function(){
+  // Всегда используем стартовые фильтры при загрузке страницы.
+  if(!TABS.some(t => t[0] === S.tab)) S.tab = "employees";
+  if(innerWidth < 640) $("#fbox").open = false;
+  $("#newOnly").checked = S.newOnly;
+  try{
+    [CAT, CUBE, STATUS] = await loadSnapshot();
+  }catch(e){
+    $("#view").innerHTML = `<div class="center">Не удалось загрузить данные. Проверьте ссылку или обновите страницу через минуту.</div>`;
+    $("#status").textContent = "Нет данных"; $("#status").classList.add("warn"); return;
+  }
+  const initialCompany = Object.entries(CAT.companies).find(([key,label]) => String(label).trim() === "Этажи")?.[0];
+  S.companies = initialCompany ? new Set([initialCompany]) : null;
+  applyCatalogData();
+  updateInventoryHeader();
   render();
+  setInterval(checkForUpdates,60000);
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUpdates();});
+  window.addEventListener("focus",checkForUpdates);
 })();
 </script>
 </body>
