@@ -58,8 +58,10 @@ export default {
       });
     }
     const m = url.pathname.match(/^\/d\/([a-z]+)$/);
-    if (m && DATA_KEYS.has(m[1])) {
-      const body = await env.DATA.get(m[1], { type: "arrayBuffer" });
+    const month = url.pathname.match(/^\/d\/month\/(\d{4}-(?:0[1-9]|1[0-2]))$/);
+    const key = month ? "cube-month:"+month[1] : url.pathname==="/d/months" ? "cube_month_manifest" : m && DATA_KEYS.has(m[1]) ? m[1] : null;
+    if (key) {
+      const body = await env.DATA.get(key, { type: "arrayBuffer" });
       if (!body) return new Response("{}", { status: 404, headers: { "Content-Type": "application/json" } });
       // Revalidate the exact stored payload; never share the protected data publicly.
       const headers = {
@@ -68,9 +70,10 @@ export default {
         "Cache-Control": "no-store",
         "X-Robots-Tag": "noindex",
       };
-      if (m[1] !== "status" && request.method === "GET") {
+      if (key !== "status" && request.method === "GET") {
         const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", body));
         const etag = '"' + Array.from(hash, b => b.toString(16).padStart(2, "0")).join("") + '"';
+        if(month && url.searchParams.get("sha")!==etag.slice(1,-1)) return new Response("Archive revision mismatch", {status:409,headers:HEALTH_HEADERS});
         headers.ETag = etag;
         headers["Cache-Control"] = "private, no-cache";
         const matches = (request.headers.get("If-None-Match") || "").split(",")
