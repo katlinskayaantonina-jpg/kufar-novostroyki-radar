@@ -29,7 +29,7 @@ import requests
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from kv import KV  # noqa: E402
 import geo  # noqa: E402
-from listing_status import observe_absence, confirm_missing, probe_missing_details  # noqa: E402
+from listing_status import observe_absence, confirm_missing, probe_missing_details, detail_pause_until, next_detail_pause  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 TZ = timezone(timedelta(hours=3))  # Минск, без перехода на летнее время
@@ -842,14 +842,20 @@ def main() -> int:
     # Bounded, read-only detail checks for suspected ads outside fully scanned sources.
     # Explicit same-URL 404/410 is accepted only with successful active controls.
     STATS["status_checking_candidates"] = len(detail_candidates)
-    if detail_candidates and current:
-        controls = sorted(current, key=lambda aid: current[aid].get("lt") or 0, reverse=True)[:3]
+    previous = kv.get_json("status") or {}
+    detail_pause = detail_pause_until(previous, state)
+    if detail_candidates and current and now_ts() >= detail_pause:
+        controls = sorted(current, key=lambda aid: current[aid].get("lt") or 0, reverse=True)[:1]
         checked = probe_missing_details(detail_candidates, controls, run_ts, headers=H, stats=STATS)
+        detail_pause = max(detail_pause, next_detail_pause(now_ts(), STATS))
         for aid in checked:
             s = ads_state[aid]
             if s.get("act") and aid not in current:
                 confirm_missing(s, run_ts, "detail")
                 ev(aid, "gone")
+    elif detail_candidates and now_ts() < detail_pause:
+        STATS["status_detail_paused"] = 1
+    state["status_detail_pause_until"] = detail_pause
     STATS["status_checking"] = sum(1 for s in ads_state.values() if s.get("act") and s.get("suspect"))
     STATS["events"] = len(events)
 
@@ -908,14 +914,13 @@ def main() -> int:
 
     health = collection_health(district_complete, feed_ok, STATS)
     quality = collection_quality(district_complete, feed_ok, STATS)
-    previous = kv.get_json("status") or {}
     last_inventory_full = (run_ts if health["inventory_complete"] else
                            previous.get("last_inventory_full") or previous.get("last_full"))
     if quality == "error":
         status = {"last_run": run_ts, "quality": quality, "last_full": previous.get("last_full"),
                   "duration_s": round(time.time() - t_start), "stats": dict(STATS),
                   "district_complete": district_complete, "feeds_ok": feed_ok, "full_feeds": full_feeds,
-                  "last_inventory_full": last_inventory_full, **health}
+                  "last_inventory_full": last_inventory_full, "status_detail_pause_until": detail_pause, **health}
         kv.put_json("status", status)
         log("Ошибка сбора: " + json.dumps(dict(STATS), ensure_ascii=False))
         return 1
@@ -1069,7 +1074,7 @@ def main() -> int:
         "quality": quality, "last_full": run_ts if quality == "full" else previous.get("last_full"),
         "last_run": run_ts, "duration_s": duration, "bootstrap": bootstrap,
         "district_complete": district_complete, "full_feeds": full_feeds, "feeds_ok": feed_ok,
-        "last_inventory_full": last_inventory_full, **health,
+        "last_inventory_full": last_inventory_full, "status_detail_pause_until": detail_pause, **health,
         "stats": dict(STATS), "sizes": {"state": size_state, "cube": size_cube, "catalog": size_cat},
         "polygon_source": state.get("polygon_source"),
     }

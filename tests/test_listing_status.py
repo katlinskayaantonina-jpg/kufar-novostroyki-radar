@@ -4,7 +4,8 @@ from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "collector"))
-from listing_status import observe_absence, confirm_missing, detail_observation, probe_missing_details
+from listing_status import (observe_absence, confirm_missing, detail_observation,
+                            probe_missing_details, detail_pause_until, next_detail_pause)
 
 
 class ListingStatus(unittest.TestCase):
@@ -47,7 +48,7 @@ class ListingStatus(unittest.TestCase):
             calls.append(a)
             return "present" if a == "999" else "missing"
         stats = Counter()
-        self.assertEqual(probe_missing_details(data, ["999"], 10000, headers={}, stats=stats, reader=reader, limit=1), ["123"])
+        self.assertEqual(probe_missing_details(data, ["999"], 10000, headers={}, stats=stats, reader=reader, limit=60, sleeper=lambda _: None), ["123"])
         self.assertEqual(calls, ["999", "123", "999"])
         self.assertEqual(data["123"]["direct_checked_at"], 10000)
         self.assertNotIn("direct_checked_at", data["456"])
@@ -55,8 +56,39 @@ class ListingStatus(unittest.TestCase):
     def test_failed_controls_and_rate_limit_never_remove(self):
         for results in [iter(["unknown"]), iter(["present", "missing", "unknown"]), iter(["present", "blocked"])]:
             data = {"123": {"ls": 1}}
-            self.assertEqual(probe_missing_details(data, ["999"], 10000, headers={}, stats=Counter(), reader=lambda *_: next(results)), [])
+            self.assertEqual(probe_missing_details(data, ["999"], 10000, headers={}, stats=Counter(), reader=lambda *_: next(results), sleeper=lambda _: None), [])
             self.assertNotIn("direct_checked_at", data["123"])
+
+    def test_spacing_and_cap(self):
+        calls, pauses = [], []
+        def reader(a, _):
+            calls.append(a)
+            return "present" if a == "999" else "missing"
+        stats = Counter()
+        data = {"123": {"ls": 1}, "456": {"ls": 2}}
+        self.assertEqual(probe_missing_details(data, ["999", "888"], 100000, headers={}, stats=stats,
+                         reader=reader, limit=60, sleeper=pauses.append), ["123"])
+        self.assertEqual(calls, ["999", "123", "999"])
+        self.assertEqual(pauses, [10, 10])
+        self.assertEqual(next_detail_pause(100000, stats), 101800)
+
+    def test_block_stops_and_respects_retry_after(self):
+        calls = []
+        def reader(a, _):
+            calls.append(a)
+            return "present" if a == "999" else ("blocked", 36000)
+        data = {"123": {"ls": 1}, "456": {"ls": 2}}
+        stats = Counter()
+        self.assertEqual(probe_missing_details(data, ["999"], 100000, headers={}, stats=stats,
+                         reader=reader, sleeper=lambda _: None), [])
+        self.assertEqual(calls, ["999", "123"])
+        self.assertEqual(next_detail_pause(100000, stats), 136000)
+        self.assertNotIn("direct_checked_at", data["123"])
+
+    def test_pause_survives_previous_restriction(self):
+        self.assertEqual(detail_pause_until({"last_run": 100000, "stats": {"status_detail_blocked": 1}}, {}), 121600)
+        self.assertEqual(detail_pause_until({"status_detail_pause_until": 136000}, {"status_detail_pause_until": 121600}), 136000)
+        self.assertEqual(next_detail_pause(100000, {"status_detail_control_failed": 1}), 107200)
 
 
 if __name__ == "__main__":
