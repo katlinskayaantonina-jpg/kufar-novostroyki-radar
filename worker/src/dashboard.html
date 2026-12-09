@@ -201,6 +201,8 @@ tr.lead td{background:var(--accent-soft)}
 .acard.own-boriskina{position:relative;border:3.38px solid #07853e;background:#bee1cd;box-shadow:0 1px 7px rgba(31,95,74,.10)}
 .acard.own-boriskina .ab{background:#bee1cd}
 .acard.own-boriskina .agent-highlight{font-weight:700}
+.acard.acard-removed{border:3px solid #d52c42!important;box-shadow:0 0 0 1px rgba(213,44,66,.12)!important;position:relative}
+.acard.acard-removed .at{white-space:normal;line-height:1.35}
 .acard.own-boriskina:hover{box-shadow:0 3px 11px rgba(31,95,74,.18)}
 .acard.own-boriskina:after{content:"своё";position:absolute;top:7px;right:7px;background:#087a39;color:#fff;border:1px solid rgba(255,255,255,.7);border-radius:999px;font-size:11px;line-height:1.1;font-weight:700;padding:5px 10px;box-shadow:0 1px 4px rgba(0,0,0,.17);pointer-events:none;z-index:2}
 .agent-highlight{background:var(--accent-soft);border-radius:4px;padding:1px 4px;color:var(--accent);font-weight:600}
@@ -719,7 +721,7 @@ function adCard(r, mode, opts){
   if(mode === "promo" && (a.fv||a.fh)) dates = `Реклама с ${dtLocal(Math.min(a.fv||Infinity, a.fh||Infinity))} · ` + (r.lastRaise ? `поднято ${dtLocal(r.lastRaise)}` : `размещено ${dtLocal(r.placed)}`);
   if(adStatusKey(a)==="removed") dates += ` · <b>снято ${dtLocal(a.gone_at||a.ls)}</b>`;
   if(adStatusKey(a)==="checking") dates += ` · последний раз найдено ${dtLocal(a.ls)}`;
-  return `<div class="acard ${ownBoriskina ? "own-boriskina" : ""}" data-ad="${r.id}" tabindex="0">
+  return `<div class="acard ${ownBoriskina ? "own-boriskina" : ""}${adStatusKey(a)==="removed" ? " acard-removed" : ""}" data-ad="${r.id}" tabindex="0">
     ${a.img ? `<img loading="lazy" src="${esc(a.img)}" alt="">` : `<div class="noimg"></div>`}
     <div class="ab">
       <div class="at">${esc(a.t)}</div>
@@ -728,7 +730,7 @@ function adCard(r, mode, opts){
       <div class="ad8">${dates}</div>
       <div class="amet"><span><b>${pl}${fmt(r.dv)}</b> просм.</span><span><b>${pl}${fmt(r.dp)}</b> откр. номера</span></div>
       ${opts.total ? `<div class="ad8">Всего с размещ.: <b>${fmt(a.v||0)}</b> просм. · <b>${fmt(a.p||0)}</b> откр.</div>` : ""}
-      <div>${mode === "ads" ? statusBadge(a) : ""}${promoBadges(a,r.id)}${f ? `<span class="badge fast" title="Первые сутки после размещения: ${f[0]} просмотров, ${f[1]} открытий номера">🚀 быстрый старт</span>` : ""}${r.raises ? `<span class="badge">поднятий: ${r.raises}</span>` : ""}</div>
+      <div>${mode === "ads" || adStatusKey(a)==="removed" ? statusBadge(a) : ""}${promoBadges(a,r.id)}${f ? `<span class="badge fast" title="Первые сутки после размещения: ${f[0]} просмотров, ${f[1]} открытий номера">🚀 быстрый старт</span>` : ""}${r.raises ? `<span class="badge">поднятий: ${r.raises}</span>` : ""}</div>
     </div></div>`;
 }
 function cardGrid(rows, mode, limitKey){

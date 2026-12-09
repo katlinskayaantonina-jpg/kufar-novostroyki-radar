@@ -43,3 +43,14 @@ test('mixed generation or failed collection preserves existing snapshot',async()
   assert.equal(x.api.state().CAT.generated,100);
   assert.equal(x.counters.render,0);
 });
+
+test('confirmed removed cards use Realt red frame, including own cards and non-ads tabs',()=>{
+  const cardCode=html.slice(html.indexOf('function adCard('),html.indexOf('function cardGrid('));
+  const card=new Function('CAT','dtLocal','isFast','esc','fmt','fmt1','eur','promoBadges',statusCode+cardCode+';return adCard;')({generated:10000},String,()=>null,String,String,String,()=>100,()=> '');
+  const row={id:'123',emp:'Елена Борискина',a:{act:0,ls:9999},placed:1,dv:0,dp:0};
+  assert.match(card(row,'organic'),/class="acard own-boriskina acard-removed"/);
+  assert.match(card(row,'organic'),/badge status-removed/);
+  assert.doesNotMatch(card({...row,a:{act:1,ls:9999}},'ads'),/class="acard [^"]*acard-removed/);
+  assert.doesNotMatch(card({...row,a:{act:1,miss:1,ls:9999}},'ads'),/class="acard [^"]*acard-removed/);
+  assert.match(html,/\.acard\.acard-removed\{border:3px solid #d52c42!important/);
+});
