@@ -1,0 +1,157 @@
+name: Permanent encrypted radar history
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/permanent-history.yml"]
+  schedule:
+    - cron: "18 23 * * *"
+permissions:
+  contents: write
+concurrency:
+  group: collector
+  cancel-in-progress: false
+jobs:
+  archive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests cryptography
+      - name: Save and independently read back a permanent encrypted packet
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          RADAR_KEY: ${{ secrets.RADAR_KEY }}
+        run: |
+          python - <<'PY'
+          import sys,os,json,gzip,base64,hashlib,time,re,subprocess,tempfile,concurrent.futures
+          from datetime import datetime,timezone,timedelta
+          from pathlib import Path
+          import requests
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+          sys.path.insert(0,"collector")
+          from kv import KV,clean_token,API,NAMESPACE_TITLE
+          repo=os.environ["GITHUB_REPOSITORY"]
+          token=clean_token(os.environ["CLOUDFLARE_API_TOKEN"])
+          account=os.environ["CLOUDFLARE_ACCOUNT_ID"].strip()
+          secret=os.environ["RADAR_KEY"].strip()
+          if len(secret)<24:raise RuntimeError("Strong archive secret required")
+          base=f"{API}/accounts/{account}/storage/kv/namespaces"
+          headers={"Authorization":f"Bearer {token}"}
+          def get_json(url,params):
+              r=requests.get(url,headers=headers,params=params,timeout=30)
+              if not r.ok:raise RuntimeError(f"Read failed: HTTP {r.status_code}")
+              j=r.json()
+              if not j.get("success"):raise RuntimeError("Read failed")
+              return j
+          found=[]; page=1
+          while True:
+              j=get_json(base,{"per_page":100,"page":page})
+              found += [n["id"] for n in j["result"] if n["title"]==NAMESPACE_TITLE]
+              if page >= (j.get("result_info") or {}).get("total_pages",1):break
+              page+=1
+          if len(found)!=1:raise RuntimeError("Expected one existing namespace")
+          ns=found[0];kv=KV(token=token,account=account,namespace_id=ns)
+          def list_raw():
+              entries=[];cursor=None
+              while True:
+                  params={"prefix":"raw:","limit":1000}
+                  if cursor:params["cursor"]=cursor
+                  j=get_json(f"{base}/{ns}/keys",params)
+                  entries+=j["result"];cursor=(j.get("result_info") or {}).get("cursor")
+                  if not cursor:break
+              return {x["name"]:x.get("expiration") for x in entries if re.fullmatch(r"raw:\d{4}-\d{2}-\d{2}",x["name"])}
+          def gh(*args):
+              return subprocess.check_output(["gh",*args],text=True).strip()
+          def obj(b):return json.loads(gzip.decompress(b) if b[:2]==b"\x1f\x8b" else b)
+          def digest(b):return hashlib.sha256(b).hexdigest()
+          def derive(salt):return Scrypt(salt=salt,length=32,n=2**17,r=8,p=1).derive(secret.encode())
+          magic=b"RPH1";aad=b"radar-permanent-history-v1"
+          def unpack(blob):
+              assert blob[:4]==magic
+              p=json.loads(gzip.decompress(AESGCM(derive(blob[4:20])).decrypt(blob[20:32],blob[32:],aad)))
+              assert p["format"]==1 and set(p["manifest"])==set(p["data"])
+              for name,v in p["data"].items():
+                  b=base64.b64decode(v,validate=True)
+                  m=p["manifest"][name]
+                  assert len(b)==m["bytes"] and digest(b)==m["sha256"]
+                  x=obj(b)
+                  if name.startswith("raw:"):assert isinstance(x,list) and len(x)==m["rows"]
+                  else:assert isinstance(x,dict)
+              assert {"catalog","cube","state","status","fast"}<=set(p["data"])
+              return p
+          def releases():
+              rows=json.loads(gh("release","list","-R",repo,"--limit","100","--json","tagName,isDraft"))
+              return sorted([r["tagName"] for r in rows if not r["isDraft"] and re.fullmatch(r"radar-history-\d{4}-\d{2}",r["tagName"])],reverse=True)
+          def latest_packet():
+              for tag in releases():
+                  assets=json.loads(gh("release","view",tag,"-R",repo,"--json","assets"))["assets"]
+                  names=sorted([a["name"] for a in assets if re.fullmatch(r"history-\d{8}T\d{6}Z-[a-f0-9]{16}\.enc",a["name"])],reverse=True)
+                  if names:
+                      with tempfile.TemporaryDirectory() as d:
+                          gh("release","download",tag,"-R",repo,"-p",names[0],"-D",d)
+                          raw=Path(d,names[0]).read_bytes()
+                          assert digest(raw).startswith(names[0].split("-")[-1][:-4])
+                          return unpack(raw)
+              return None
+          previous=latest_packet()
+          before=kv.get_bytes("status"); inventory=list_raw()
+          if not before or not inventory:raise RuntimeError("Missing source")
+          core=("catalog","cube","state","status","fast")
+          # Every historical raw key is read once initially. On subsequent runs,
+          # retain all previous inventory and re-read new keys, recently open days
+          # and any existing keys whose expiration metadata changed.
+          prior=(previous or {}).get("raw_inventory",{})
+          previous_day=(previous or {}).get("archive_day","0000-00-00")
+          threshold=previous_day
+          if previous:threshold=(datetime.fromisoformat(previous_day)-timedelta(days=1)).date().isoformat()
+          selected=[n for n,expiry in inventory.items() if n not in prior or prior[n].get("expiration")!=expiry or n[4:]>=threshold]
+          def read(name):
+              b=KV(token=token,account=account,namespace_id=ns).get_bytes(name)
+              if not b:raise RuntimeError("Missing listed dataset "+name)
+              return name,b
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+              data=dict(pool.map(read,[*core,*sorted(selected)]))
+          after=kv.get_bytes("status")
+          status=obj(data["status"]);state=obj(data["state"]);cat=obj(data["catalog"])
+          if before!=after or before!=data["status"] or inventory!=list_raw() or state.get("last_run")!=cat.get("generated") or cat.get("generated")!=status.get("last_run"):
+              raise RuntimeError("Collection changed; no archive was published")
+          manifest={};accumulated=dict(prior)
+          for name,b in list(data.items()):
+              x=obj(b);m={"bytes":len(b),"sha256":digest(b)}
+              if name.startswith("raw:"):
+                  assert isinstance(x,list)
+                  m["rows"]=len(x)
+                  old=prior.get(name)
+                  # Identical daily bytes need not be published repeatedly.
+                  if old and old["sha256"]==m["sha256"]:
+                      accumulated[name]={**old,"expiration":inventory[name]}
+                      del data[name]
+                      continue
+                  accumulated[name]={**m,"expiration":inventory[name]}
+              else:assert isinstance(x,dict)
+              manifest[name]=m
+          assert set(manifest)==set(data)
+          now=datetime.now(timezone.utc);archive_day=(now+timedelta(hours=3)).date().isoformat()
+          package={"format":1,"archive_day":archive_day,"source_last_run":status["last_run"],"raw_inventory":accumulated,"manifest":manifest,"data":{n:base64.b64encode(b).decode() for n,b in data.items()}}
+          payload=gzip.compress(json.dumps(package,separators=(",",":")).encode(),compresslevel=6)
+          salt,nonce=os.urandom(16),os.urandom(12)
+          encrypted=magic+salt+nonce+AESGCM(derive(salt)).encrypt(nonce,payload,aad)
+          assert unpack(encrypted)==package
+          sha=digest(encrypted);tag="radar-history-"+archive_day[:7];name="history-"+now.strftime("%Y%m%dT%H%M%SZ")+"-"+sha[:16]+".enc"
+          if tag not in releases():
+              gh("release","create",tag,"-R",repo,"--target",os.environ["GITHUB_SHA"],"--title","Encrypted radar history "+archive_day[:7],"--notes","Authenticated encrypted historical packets. No plaintext data. No automatic expiry.","--latest=false")
+          with tempfile.TemporaryDirectory() as d,tempfile.TemporaryDirectory() as restore:
+              path=Path(d,name);path.write_bytes(encrypted)
+              gh("release","upload",tag,str(path),"-R",repo)
+              gh("release","download",tag,"-R",repo,"-p",name,"-D",restore)
+              downloaded=Path(restore,name).read_bytes()
+              assert digest(downloaded)==sha and unpack(downloaded)==package
+          print(json.dumps({"verified":True,"release":tag,"asset":name,"archive_bytes":len(encrypted),"raw_days_preserved":len(accumulated),"raw_rows_preserved":sum(x["rows"] for x in accumulated.values()),"raw_days_written":sum(n.startswith("raw:") for n in data),"cube_days":len(obj(data["cube"])["days"]),"catalog_ads":len(cat["ads"]),"source_last_run":status["last_run"],"production_writes":0}))
+          PY
