@@ -1,0 +1,62 @@
+name: Kufar live period performance
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/live-period-performance.yml"]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Install browser
+        run: |
+          npm install --no-save playwright@1
+          npx playwright install --with-deps chromium
+      - name: Measure authenticated dashboard without publishing any data
+        env:
+          RADAR_KEY: ${{ secrets.RADAR_KEY }}
+        run: |
+          node <<'JS'
+          const {chromium}=require('playwright');
+          const assert=require('node:assert/strict');
+          const {performance}=require('node:perf_hooks');
+          const key=process.env.RADAR_KEY,host='radar.katlinskaya-antonina.workers.dev';
+          if(!key)throw Error('Missing radar access');
+          const url='https://'+host+'/?k='+encodeURIComponent(key);
+          console.log('::add-mask::'+encodeURIComponent(key));
+          (async()=>{
+            const b=await chromium.launch();
+            try{
+              const p=await b.newPage({viewport:{width:1440,height:1000}});
+              let errors=0;
+              p.on('pageerror',()=>errors++);
+              await p.route('**/*',r=>{
+                const q=r.request(),u=new URL(q.url());
+                if(q.resourceType()==='image'||u.hostname!==host)return r.abort();
+                return r.continue();
+              });
+              const start=performance.now();
+              await p.goto(url,{waitUntil:'domcontentloaded',timeout:45000});
+              await p.waitForFunction(()=>typeof CAT!=='undefined'&&CAT?.ads&&CUBE?.days&&document.querySelector('[data-period="all"]'),{},{timeout:90000});
+              console.log(JSON.stringify({initialSeconds:+((performance.now()-start)/1000).toFixed(2),data:await p.evaluate(()=>({catalog:Object.keys(CAT.ads).length,days:Object.keys(CUBE.days).length,from:Object.keys(CUBE.days).sort()[0],to:Object.keys(CUBE.days).sort().at(-1),saved:usingSavedSnapshot}))}));
+              for(const tab of ['employees','ads','promo','demand']){
+                await p.locator('[data-tab="'+tab+'"]').click({timeout:180000});
+                for(const period of ['7','30','90','all']){
+                  const start=performance.now();
+                  await p.locator('[data-period="'+period+'"]').click({timeout:180000});
+                  const out=await p.evaluate(()=>({period:S.period,tab:S.tab,rendered:!!document.querySelector('#view')?.innerHTML.trim(),days:periodDays().filter(d=>CUBE.days[d]).length,heapMB:window.performance.memory?Math.round(window.performance.memory.usedJSHeapSize/1e6):null}));
+                  assert.equal(out.period,period);assert.ok(out.rendered);
+                  console.log(JSON.stringify({tab,period,seconds:+((performance.now()-start)/1000).toFixed(2),...out}));
+                }
+              }
+              assert.equal(errors,0,'Browser errors occurred');
+              console.log('Kufar browser period checks passed');
+            }finally{await b.close();}
+          })().catch(()=>{console.error('Kufar browser smoke failed; details suppressed to protect access credentials');process.exitCode=1;});
+          JS
