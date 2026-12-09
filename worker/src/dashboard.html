@@ -406,10 +406,40 @@ let EUR_RATE = 0.86;
 const eur = a => a ? (a.pe || (a.pu ? Math.round(a.pu*EUR_RATE) : null)) : null;
 const roomKey = r => { const n = parseInt(r,10); return !n ? "?" : n >= 4 ? "4+" : String(n); };
 
+let usingSavedSnapshot=false;
 async function getJSON(name){
-  const r = await fetch(`/d/${name}?k=${encodeURIComponent(KEY)}`, {cache:name==="status"?"no-store":"no-cache"});
+  const r = await fetch(`/d/${name}?k=${encodeURIComponent(KEY)}`, {cache:name==="status"?"no-store":"no-cache",signal:AbortSignal.timeout(30000)});
   if(!r.ok) throw new Error(name+": "+r.status);
   return r.json();
+}
+async function snapshotStore(mode, value){
+  if(!KEY || !globalThis.indexedDB || !globalThis.crypto?.subtle)throw Error("Snapshot storage unavailable");
+  const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(KEY));
+  const key=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
+  const db=await new Promise((resolve,reject)=>{
+    const req=indexedDB.open("radar-last-snapshot",1);
+    req.onupgradeneeded=()=>req.result.createObjectStore("snapshots");
+    req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);req.onblocked=()=>reject(Error("Storage blocked"));
+  });
+  try{return await new Promise((resolve,reject)=>{
+    const tx=db.transaction("snapshots",mode==="write"?"readwrite":"readonly");
+    const store=tx.objectStore("snapshots");
+    const req=mode==="write"?store.put(value,key):store.get(key);
+    tx.oncomplete=()=>resolve(req.result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);
+  });}finally{db.close();}
+}
+function validSnapshot(v){return Array.isArray(v)&&v.length===3&&v[0]?.ads&&v[0]?.companies&&v[0]?.profiles&&v[1]&&typeof v[1]==="object"&&v[2]?.last_run;}
+async function loadSnapshot(){
+  try{
+    const v=await Promise.all([getJSON("catalog"),getJSON("cube"),getJSON("status")]);
+    if(!validSnapshot(v))throw Error("Invalid snapshot");
+    snapshotStore("write",v).catch(()=>{});
+    return v;
+  }catch(error){
+    const v=await snapshotStore("read").catch(()=>null);
+    if(!validSnapshot(v))throw error;
+    usingSavedSnapshot=true;return v;
+  }
 }
 
 // ---------- сотрудники
@@ -1860,7 +1890,7 @@ function loadState(){ try{ const x = JSON.parse(localStorage.getItem("radar_f")|
   if(innerWidth < 640) $("#fbox").open = false;
   $("#newOnly").checked = S.newOnly;
   try{
-    [CAT, CUBE, STATUS] = await Promise.all([getJSON("catalog"), getJSON("cube"), getJSON("status")]);
+    [CAT, CUBE, STATUS] = await loadSnapshot();
   }catch(e){
     $("#view").innerHTML = `<div class="center">Не удалось загрузить данные. Проверьте ссылку или обновите страницу через минуту.</div>`;
     $("#status").textContent = "Нет данных"; $("#status").classList.add("warn"); return;
@@ -1887,6 +1917,7 @@ function loadState(){ try{ const x = JSON.parse(localStorage.getItem("radar_f")|
   if (STATUS.quality !== "full" || !inventoryComplete) statusEl.classList.add("warn");
   const h = new Date(Date.now()+TZ_OFF).getUTCHours();
   if (age !== null && age > 2 && h >= 9) { statusEl.classList.add("warn"); label += " — объявления давно не обновлялись полностью"; }
+  if(usingSavedSnapshot){statusEl.classList.add("warn");label="Резервные данные · "+label+" · Обновление недоступно";}
   statusEl.textContent = label;
   statusEl.title = "Последний сбор со всеми запланированными измерениями: " + (STATUS.last_full ? dtLocal(STATUS.last_full) : "не подтверждён")
     + ". Отсутствующие измерения не считаются нулевыми.";
