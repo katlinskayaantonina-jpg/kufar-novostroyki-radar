@@ -491,7 +491,7 @@ function periodDays(){
   else from = addDays(t, -(parseInt(S.period,10)-1));
   if(from > to) [from, to] = [to, from];
   const out = [];
-  for(let d = from; d <= to; d = addDays(d,1)){ out.push(d); if(out.length > 400) break; }
+  for(let d = from; d <= to; d = addDays(d,1)){ out.push(d); }
   return out;
 }
 function adOk(id, a){

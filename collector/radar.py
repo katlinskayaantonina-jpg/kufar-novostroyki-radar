@@ -51,9 +51,7 @@ EXACT_MAX_MIN = 80         # интервал до 80 минут — припи�
 NIGHT_BUCKET = 24          # ночь между последним вечерним и первым утренним замером
 SPREAD_BUCKET = 25         # длинный интервал днём — час неизвестен
 RESOLVE_CAP = 40           # сколько неизвестных продавцов уточнять за запуск
-CUBE_DAYS = 92
-RAW_TTL_DAYS = 120
-ADS_KEEP_DAYS = 100
+# History has no age-based expiry. Permanent verified release archive is independent.
 
 H = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
@@ -1028,14 +1026,11 @@ def main() -> int:
         c.update(cov[dkey])
         d["cov"] = dict(c)
     days.setdefault(day_key(run_ts), empty_day())["runs"].append(run_ts)
-    cutoff_day = (local(run_ts) - timedelta(days=CUBE_DAYS)).strftime("%Y-%m-%d")
-    for dkey in [k for k in days if k < cutoff_day]:
-        del days[dkey]
 
-    # раз в запуск — дописываем сырые замеры за день (хранятся 120 дней)
+    # Append daily raw observations without expiration.
     for dkey, rows in raw_rows.items():
         old = kv.get_json(f"raw:{dkey}", default=[]) or []
-        kv.put_json(f"raw:{dkey}", old + rows, ttl_seconds=RAW_TTL_DAYS * 86400)
+        kv.put_json(f"raw:{dkey}", old + rows)
 
     # Компактная история ранних замеров — включая объявления, снятые впоследствии.
     # Ошибка аналитического модуля не должна останавливать основной сбор.
@@ -1045,11 +1040,7 @@ def main() -> int:
     except Exception as exc:  # noqa: BLE001
         STATS["fast_start_error"] = str(exc)[:160]
 
-    # чистка: старые неактивные объявления
-    keep_after = run_ts - ADS_KEEP_DAYS * 86400
-    for aid in [a for a, s in ads_state.items() if not s.get("act") and (s.get("ls") or 0) < keep_after]:
-        del ads_state[aid]
-        tries.pop(aid, None)
+    # Preserve inactive listing metadata for historical analytics; no age-based deletion.
 
     state["last_run"] = run_ts
     state["max_id"] = max([prev_max_id] + [int(a) for a in ads_state if a.isdigit()])
