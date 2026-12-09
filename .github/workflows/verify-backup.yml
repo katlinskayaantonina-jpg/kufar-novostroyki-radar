@@ -1,6 +1,9 @@
 name: verify-radar-backup
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/verify-backup.yml"]
   workflow_run:
     workflows: ["encrypted-radar-backup"]
     types: [completed]
@@ -9,7 +12,7 @@ permissions:
   actions: read
 jobs:
   verify:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
