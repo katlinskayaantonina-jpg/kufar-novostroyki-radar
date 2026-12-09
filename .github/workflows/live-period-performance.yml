@@ -1,6 +1,8 @@
 name: Kufar live period performance
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "10 4 * * *"
   push:
     branches: [main]
     paths: [".github/workflows/live-period-performance.yml"]
@@ -51,7 +53,7 @@ jobs:
                   const start=clock.now();
                   await p.locator('[data-period="'+period+'"]').click({timeout:180000});
                   const out=await p.evaluate(()=>({period:S.period,tab:S.tab,rendered:!!document.querySelector('#view')?.innerHTML.trim(),days:periodDays().filter(d=>CUBE.days[d]).length,heapMB:window.performance.memory?Math.round(window.performance.memory.usedJSHeapSize/1e6):null}));
-                  assert.equal(out.period,period);assert.ok(out.rendered);
+                  assert.equal(out.period,period);assert.ok(out.rendered);assert.ok(clock.now()-start<30000,'Period render exceeded 30 seconds');
                   console.log(JSON.stringify({tab,period,seconds:+((clock.now()-start)/1000).toFixed(2),...out}));
                 }
               }
