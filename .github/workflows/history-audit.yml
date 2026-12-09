@@ -1,0 +1,89 @@
+name: Radar history read-only audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/history-audit.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: history-read-only-audit
+  cancel-in-progress: false
+jobs:
+  storage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests
+      - name: Inventory existing KV without production writes
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          python - <<'PY'
+          import sys, os, json, gzip, time, re, concurrent.futures
+          from datetime import datetime, timezone
+          import requests
+          sys.path.insert(0, "collector")
+          from kv import KV, clean_token, API, NAMESPACE_TITLE
+          token = clean_token(os.environ["CLOUDFLARE_API_TOKEN"])
+          account = os.environ["CLOUDFLARE_ACCOUNT_ID"].strip()
+          base = f"{API}/accounts/{account}/storage/kv/namespaces"
+          headers = {"Authorization": f"Bearer {token}"}
+          def get_json(url, params):
+              r = requests.get(url, headers=headers, params=params, timeout=30)
+              if not r.ok: raise RuntimeError(f"Read failed: HTTP {r.status_code}")
+              j = r.json()
+              if not j.get("success"): raise RuntimeError("Read failed")
+              return j
+          found = []
+          page = 1
+          while True:
+              j = get_json(base, {"per_page": 100, "page": page})
+              found += [n["id"] for n in j["result"] if n["title"] == NAMESPACE_TITLE]
+              if page >= (j.get("result_info") or {}).get("total_pages", 1): break
+              page += 1
+          if len(found) != 1: raise RuntimeError("Expected exactly one existing radar namespace")
+          ns = found[0]
+          key_url = f"{base}/{ns}/keys"
+          entries = []
+          cursor = None
+          while True:
+              params = {"prefix": "raw:", "limit": 1000}
+              if cursor: params["cursor"] = cursor
+              j = get_json(key_url, params)
+              entries += j["result"]
+              cursor = (j.get("result_info") or {}).get("cursor")
+              if not cursor: break
+          raw = sorted((x for x in entries if re.fullmatch(r"raw:\d{4}-\d{2}-\d{2}", x["name"])), key=lambda x:x["name"])
+          def read(name):
+              kv = KV(token=token, account=account, namespace_id=ns)
+              b = kv.get_bytes(name)
+              if b is None: raise RuntimeError("Listed key missing: " + name)
+              obj = json.loads(gzip.decompress(b) if b[:2] == b"\x1f\x8b" else b)
+              return len(b), obj
+          core = {}
+          for name in ("catalog", "cube", "status", "state", "fast"):
+              size, obj = read(name)
+              info = {"bytes":size}
+              if name == "cube":
+                  days = sorted(obj["days"])
+                  info.update(days=len(days), first=days[0] if days else None, last=days[-1] if days else None)
+              if name in ("catalog", "state", "fast"): info["ads"] = len(obj.get("ads", {}))
+              core[name] = info
+          def measure(entry):
+              size, obj = read(entry["name"])
+              if not isinstance(obj, list): raise RuntimeError("Invalid raw dataset")
+              return {"day":entry["name"][4:], "bytes":size, "rows":len(obj), "expiration":entry.get("expiration")}
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+              measured = list(pool.map(measure, raw))
+          exp = [x["expiration"] for x in measured if x["expiration"]]
+          report = {"core":core, "raw_days":len(measured), "raw_bytes":sum(x["bytes"] for x in measured), "raw_rows":sum(x["rows"] for x in measured), "first_raw":measured[0]["day"] if measured else None, "last_raw":measured[-1]["day"] if measured else None, "earliest_expiration_utc":datetime.fromtimestamp(min(exp),timezone.utc).isoformat() if exp else None, "daily":measured}
+          print(json.dumps(report, ensure_ascii=False))
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
+              f.write("### Read-only KV inventory\n\n```json\n"+json.dumps(report,indent=2)+"\n```\n")
+          PY
