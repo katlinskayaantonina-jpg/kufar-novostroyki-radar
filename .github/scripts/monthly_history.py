@@ -58,8 +58,11 @@ def publish(kv):
         if current is None or digest(current)!=sha:
             kv.put_bytes(name,data)
             written+=1
-            current=kv.get_bytes(name)
-        assert current is not None and digest(current)==sha
+            for delay in (1,2,4,8,15,30,30):
+                current=kv.get_bytes(name)
+                if current is not None and digest(current)==sha:break
+                time.sleep(delay)
+        if current is None or digest(current)!=sha:raise RuntimeError("KV readback not yet consistent for "+month)
         verified[month]=current
         keys=sorted(decode(current)["days"])
         meta[month]={"key":name,"sha256":sha,"bytes":len(data),"days":len(keys),"first":keys[0],"last":keys[-1]}
@@ -71,7 +74,10 @@ def publish(kv):
         raise RuntimeError("Collector advanced; old manifest kept and client must fall back")
     if manifest!=prior:
         kv.put_bytes("cube_month_manifest",encode(manifest))
-    assert kv.get_json("cube_month_manifest")==manifest
+    for delay in (1,2,4,8,15,30,30):
+        if kv.get_json("cube_month_manifest")==manifest:break
+        time.sleep(delay)
+    else:raise RuntimeError("Manifest readback not yet consistent")
     print(json.dumps({"verified":True,"days":len(dates),"first":dates[0],"last":dates[-1],"months":{k:{"days":v["days"],"bytes":v["bytes"]} for k,v in meta.items()},"original_bytes":len(source),"monthly_bytes":sum(v["bytes"] for v in meta.values()),"months_written":written,"generated":status["last_run"],"source_writes":0,"deleted_keys":0}))
 
 if __name__=="__main__":
