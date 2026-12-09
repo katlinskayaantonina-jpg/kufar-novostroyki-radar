@@ -411,6 +411,66 @@ const eur = a => a ? (a.pe || (a.pu ? Math.round(a.pu*EUR_RATE) : null)) : null;
 const roomKey = r => { const n = parseInt(r,10); return !n ? "?" : n >= 4 ? "4+" : String(n); };
 
 let usingSavedSnapshot=false;
+// Explicit opt-in during real-browser equivalence tests; normal readers keep the old path.
+const MONTHLY_ENABLED=new URLSearchParams(location.search).get("monthly")==="1";
+const MONTHLY_SAFE_TABS=new Set(["employees","overview","hours"]);
+let historyPending=null;
+function historyDates(cube=CUBE){return cube?.__monthly?.dates || Object.keys(cube?.days||{}).sort();}
+function neededMonths(manifest){
+  const wanted=MONTHLY_SAFE_TABS.has(S.tab)?new Set(periodDays(manifest.dates).map(d=>d.slice(0,7))):new Set(Object.keys(manifest.months));
+  return Object.keys(manifest.months).filter(m=>wanted.has(m));
+}
+function validateManifest(m,generated){
+  return m?.v===1&&Number(m.generated)===Number(generated)&&Array.isArray(m.dates)&&m.dates.every(d=>/^\d{4}-\d{2}-\d{2}$/.test(d))&&m.months&&Object.keys(m.months).every(k=>/^\d{4}-\d{2}$/.test(k)&&/^[a-f0-9]{64}$/.test(m.months[k].sha256));
+}
+async function fetchMonth(m,manifest){
+  const r=await fetch("/d/month/"+m+"?k="+encodeURIComponent(KEY)+"&sha="+manifest.months[m].sha256,{cache:"no-cache",signal:AbortSignal.timeout(30000)});
+  if(!r.ok||r.headers.get("ETag")!=='"'+manifest.months[m].sha256+'"')throw Error("Monthly revision not available");
+  const p=await r.json(),expected=manifest.dates.filter(d=>d.startsWith(m+"-"));
+  if(!p?.days||JSON.stringify(Object.keys(p.days).sort())!==JSON.stringify(expected))throw Error("Incomplete monthly archive");
+  return p.days;
+}
+async function monthlySnapshot(){
+  const [cat,manifest,status]=await Promise.all([getJSON("catalog"),getJSON("months"),getJSON("status")]);
+  if(!validateManifest(manifest,cat?.generated)||Number(status?.last_run)!==Number(cat?.generated)||status.quality==="error")throw Error("Monthly generation mismatch");
+  const months=neededMonths(manifest),parts=await Promise.all(months.map(m=>fetchMonth(m,manifest)));
+  const cube={...manifest.extra,days:Object.assign({},...parts),__monthly:manifest,__loaded:months};
+  if(!validSnapshot([cat,cube,status]))throw Error("Invalid monthly snapshot");
+  return [cat,cube,status];
+}
+function historyReady(){
+  return !CUBE?.__monthly || neededMonths(CUBE.__monthly).every(m=>CUBE.__loaded.includes(m));
+}
+async function fillHistory(){
+  const old=CUBE,cat=CAT,manifest=old.__monthly;
+  try{
+    const months=neededMonths(manifest).filter(m=>!old.__loaded.includes(m));
+    // Keep requests bounded for long histories.
+    const all={};
+    for(let i=0;i<months.length;i+=3){
+      const parts=await Promise.all(months.slice(i,i+3).map(m=>fetchMonth(m,manifest)));
+      Object.assign(all,...parts);
+    }
+    if(CAT!==cat||CUBE!==old)return;
+    removeRobot(all);
+    Object.assign(old.days,all);
+    old.__loaded.push(...months);
+    FAST=null; PKG_CACHE=null; PROMO_ON=null; VIP_EVENT_INDEX=null; X13_WINDOWS=null;
+  }catch(error){
+    const [full,status]=await Promise.all([getJSON("cube"),getJSON("status")]);
+    if(CAT!==cat||CUBE!==old)return;
+    if(Number(status.last_run)!==Number(cat.generated)||status.quality==="error"||!full?.days)throw error;
+    snapshotStore("write",[cat,full,status]).catch(()=>{});
+    CUBE=full;STATUS=status;
+    applyCatalogData();
+  }
+}
+async function startSnapshot(){
+  if(MONTHLY_ENABLED){
+    try{const v=await monthlySnapshot();usingSavedSnapshot=false;return v;}catch(e){}
+  }
+  return loadSnapshot();
+}
 async function getJSON(name){
   const r = await fetch(`/d/${name}?k=${encodeURIComponent(KEY)}`, {cache:name==="status"?"no-store":"no-cache",signal:AbortSignal.timeout(30000)});
   if(!r.ok) throw new Error(name+": "+r.status);
@@ -481,13 +541,13 @@ function toggleCompany(key){
   if(S.companies.has(key)) S.companies.delete(key); else S.companies.add(key);
   if(!S.companies.size) S.companies=null;
 }
-function periodDays(){
+function periodDays(recorded=historyDates()){
   const t = todayStr();
   let from, to = t;
   if(S.period === "today") from = t;
   else if(S.period === "yesterday"){ from = addDays(t,-1); to = from; }
   else if(S.period === "custom"){ from = S.from || t; to = S.to || t; }
-  else if(S.period === "all"){ const ks = Object.keys(CUBE.days).sort(); from = ks[0] || t; }
+  else if(S.period === "all"){ from = recorded[0] || t; }
   else from = addDays(t, -(parseInt(S.period,10)-1));
   if(from > to) [from, to] = [to, from];
   const out = [];
@@ -510,8 +570,8 @@ function vhOk(pid, rooms){
 // ---------- фильтр робота
 // Робот каждый день обходит объявления и в каждом один раз открывает страницу и номер.
 // На объявлениях, размещённых раньше этого дня, одно «+1 просмотр, +1 открытие» в день считаем роботом.
-function removeRobot(){
-  for(const [d,D] of Object.entries(CUBE.days)){
+function removeRobot(days=CUBE.days){
+  for(const [d,D] of Object.entries(days)){
     const start = Date.parse(d+"T00:00:00+03:00")/1000;
     D.bot = {};
     const phFirst = new Map(), vhGroups = new Map();
@@ -549,7 +609,7 @@ function removeRobot(){
 }
 
 // первый день, когда радар замерял весь день (до него — данные старой базы)
-function radarStart(){ return Object.keys(CUBE.days).sort().find(d => (CUBE.days[d].runs||[]).length >= 10) || "9999"; }
+function radarStart(){ return CUBE.__monthly ? CUBE.__monthly.first_full || "9999" : Object.keys(CUBE.days).sort().find(d => (CUBE.days[d].runs||[]).length >= 10) || "9999"; }
 
 // ---------- агрегирование выбранного периода
 function aggregate(){
@@ -1469,7 +1529,7 @@ function demDates(){
  else if(/^\d+$/.test(DEM.period))from=addDays(today,-Math.min(90,Number(DEM.period))+1);
  const recorded=Object.keys(CUBE.days).sort(),first=recorded[0]||today,last=recorded.at(-1)||today;
  const days=[];
- if(from<=to)for(let d=from;d<=to&&days.length<120;d=addDays(d,1))if(CUBE.days[d])days.push(d);
+ if(from<=to)for(let d=from;d<=to;d=addDays(d,1))if(CUBE.days[d])days.push(d);
  return {from,to,days,first,last};
 }
 function demPrice(a){
@@ -1785,6 +1845,17 @@ function viewFast(){
 
 // ---------- отрисовка
 function render(){
+  if(!historyReady()){
+    $("#view").innerHTML='<div class="center" data-history-loading>Загрузка выбранной истории…</div>';
+    renderControls();
+    if(!historyPending){
+      historyPending=fillHistory().then(()=>{historyPending=null;render();}).catch(()=>{
+        historyPending=null;
+        $("#view").innerHTML='<div class="center">Не удалось загрузить историю. <button class="btn" data-period="'+esc(S.period)+'">Повторить</button></div>';
+      });
+    }
+    return;
+  }
   const A = aggregate();
   if(S.tab==="fast" && !FAST_READY){
     $("#view").innerHTML=FAST_ERROR
@@ -1940,12 +2011,12 @@ async function checkForUpdates(){
       if(Number(status.last_run)>=Number(STATUS.last_run))STATUS=status;
       refreshError="";return;
     }
-    const [cat,cube,confirmed]=await Promise.all([getJSON("catalog"),getJSON("cube"),getJSON("status")]);
+    const [cat,cube,confirmed]=typeof MONTHLY_ENABLED!=="undefined"&&MONTHLY_ENABLED ? await monthlySnapshot().catch(()=>Promise.all([getJSON("catalog"),getJSON("cube"),getJSON("status")])) : await Promise.all([getJSON("catalog"),getJSON("cube"),getJSON("status")]);
     if(!validSnapshot([cat,cube,confirmed]) || Number(confirmed.last_run)!==Number(status.last_run)
       || Number(cat.generated)!==Number(confirmed.last_run) || Number(cat.generated)<Number(CAT.generated)
       || confirmed.quality==="error")throw Error("новый снимок ещё не полностью доступен");
     const v=[cat,cube,confirmed];
-    snapshotStore("write",v).catch(()=>{});
+    if(!cube.__monthly)snapshotStore("write",v).catch(()=>{});
     const y=window.scrollY;
     [CAT,CUBE,STATUS]=v;usingSavedSnapshot=false;refreshError="";
     applyCatalogData();
@@ -1960,7 +2031,7 @@ async function checkForUpdates(){
   if(innerWidth < 640) $("#fbox").open = false;
   $("#newOnly").checked = S.newOnly;
   try{
-    [CAT, CUBE, STATUS] = await loadSnapshot();
+    [CAT, CUBE, STATUS] = await startSnapshot();
   }catch(e){
     $("#view").innerHTML = `<div class="center">Не удалось загрузить данные. Проверьте ссылку или обновите страницу через минуту.</div>`;
     $("#status").textContent = "Нет данных"; $("#status").classList.add("warn"); return;

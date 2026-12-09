@@ -1,0 +1,68 @@
+name: Kufar monthly browser equivalence
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/monthly-browser.yml"]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - run: |
+          npm install --no-save playwright@1
+          npx playwright install --with-deps chromium
+      - name: Compare normal and monthly reader, without exposing credentials or data
+        env:
+          RADAR_KEY: ${{ secrets.RADAR_KEY }}
+        run: |
+          node <<'JS'
+          const {chromium}=require('playwright');
+          const assert=require('node:assert/strict');
+          const host='radar.katlinskaya-antonina.workers.dev',key=process.env.RADAR_KEY;
+          const root='https://'+host+'/?k='+encodeURIComponent(key);
+          console.log('::add-mask::'+encodeURIComponent(key));
+          (async()=>{
+            const b=await chromium.launch();
+            try{
+              const normal=await b.newPage({viewport:{width:1440,height:1000}}),monthly=await b.newPage({viewport:{width:1440,height:1000}});
+              const errors=[],requests=[];
+              for(const p of [normal,monthly]){
+                p.on('pageerror',()=>errors.push(true));
+                await p.route('**/*',r=>new URL(r.request().url()).hostname!==host||r.request().resourceType()==='image'?r.abort():r.continue());
+              }
+              monthly.on('response',res=>{const u=new URL(res.url());if(u.pathname.startsWith('/d/'))requests.push({path:u.pathname,status:res.status()});});
+              await Promise.all([normal.goto(root,{waitUntil:'domcontentloaded'}),monthly.goto(root+'&monthly=1',{waitUntil:'domcontentloaded'})]);
+              for(const p of [normal,monthly])await p.waitForFunction(()=>CAT?.ads&&CUBE?.days&&document.querySelector('[data-period="all"]'),{},{timeout:120000});
+              const initial=await monthly.evaluate(()=>({generation:CAT.generated,months:CUBE.__loaded?.length||0,total:CUBE.__monthly?Object.keys(CUBE.__monthly.months).length:0,days:Object.keys(CUBE.days).length}));
+              assert.ok(initial.months>0&&initial.months<initial.total,'No actual partial initial load');
+              assert.equal(await normal.evaluate(()=>CAT.generated),initial.generation,'Generation changed during test');
+              const compare=async(tab,period)=>{
+                for(const p of [normal,monthly]){
+                  await p.locator('[data-tab="'+tab+'"]').click();
+                  await p.locator('[data-period="'+period+'"]').click();
+                  await p.waitForFunction(()=>!document.querySelector('[data-history-loading]')&&typeof historyReady==='function'&&historyReady(),{},{timeout:120000});
+                }
+                const values=await Promise.all([normal,monthly].map(p=>p.evaluate(()=>({generation:CAT.generated,html:document.querySelector('#view').innerHTML,period:S.period,tab:S.tab}))));
+                assert.equal(values[0].generation,values[1].generation,'Generation changed during comparison');
+                assert.ok(values[0].html===values[1].html,'Different rendered analytics');
+                assert.equal(values[1].period,period);
+                console.log(JSON.stringify({tab,period,exact:true}));
+              };
+              for(const period of ['today','7','30','90','all'])await compare('employees',period);
+              await compare('overview','30');
+              await compare('hours','7');
+              await compare('ads','30');
+              await compare('promo','30');
+              await compare('demand','30');
+              assert.equal(errors.length,0);
+              const unauth=await normal.request.get('https://'+host+'/d/months');assert.equal(unauth.status(),404);
+              console.log(JSON.stringify({verified:true,initial,compactRequests:requests.filter(x=>x.path.startsWith('/d/month/')).length,sourceCubeRequests:requests.filter(x=>x.path==='/d/cube').length,publicAccessBlocked:true,tests:10}));
+            }finally{await b.close();}
+          })().catch(()=>{console.error('Monthly equivalence check failed; protected details suppressed');process.exitCode=1;});
+          JS
