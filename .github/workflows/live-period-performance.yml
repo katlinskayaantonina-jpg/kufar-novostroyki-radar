@@ -25,7 +25,7 @@ jobs:
           node <<'JS'
           const {chromium}=require('playwright');
           const assert=require('node:assert/strict');
-          const {performance}=require('node:perf_hooks');
+          const {performance: clock}=require('node:perf_hooks');
           const key=process.env.RADAR_KEY,host='radar.katlinskaya-antonina.workers.dev';
           if(!key)throw Error('Missing radar access');
           const url='https://'+host+'/?k='+encodeURIComponent(key);
@@ -41,18 +41,18 @@ jobs:
                 if(q.resourceType()==='image'||u.hostname!==host)return r.abort();
                 return r.continue();
               });
-              const start=performance.now();
+              const start=clock.now();
               await p.goto(url,{waitUntil:'domcontentloaded',timeout:45000});
               await p.waitForFunction(()=>typeof CAT!=='undefined'&&CAT?.ads&&CUBE?.days&&document.querySelector('[data-period="all"]'),{},{timeout:90000});
-              console.log(JSON.stringify({initialSeconds:+((performance.now()-start)/1000).toFixed(2),data:await p.evaluate(()=>({catalog:Object.keys(CAT.ads).length,days:Object.keys(CUBE.days).length,from:Object.keys(CUBE.days).sort()[0],to:Object.keys(CUBE.days).sort().at(-1),saved:usingSavedSnapshot}))}));
+              console.log(JSON.stringify({initialSeconds:+((clock.now()-start)/1000).toFixed(2),data:await p.evaluate(()=>({catalog:Object.keys(CAT.ads).length,days:Object.keys(CUBE.days).length,from:Object.keys(CUBE.days).sort()[0],to:Object.keys(CUBE.days).sort().at(-1),saved:usingSavedSnapshot}))}));
               for(const tab of ['employees','ads','promo','demand']){
                 await p.locator('[data-tab="'+tab+'"]').click({timeout:180000});
                 for(const period of ['7','30','90','all']){
-                  const start=performance.now();
+                  const start=clock.now();
                   await p.locator('[data-period="'+period+'"]').click({timeout:180000});
                   const out=await p.evaluate(()=>({period:S.period,tab:S.tab,rendered:!!document.querySelector('#view')?.innerHTML.trim(),days:periodDays().filter(d=>CUBE.days[d]).length,heapMB:window.performance.memory?Math.round(window.performance.memory.usedJSHeapSize/1e6):null}));
                   assert.equal(out.period,period);assert.ok(out.rendered);
-                  console.log(JSON.stringify({tab,period,seconds:+((performance.now()-start)/1000).toFixed(2),...out}));
+                  console.log(JSON.stringify({tab,period,seconds:+((clock.now()-start)/1000).toFixed(2),...out}));
                 }
               }
               assert.equal(errors,0,'Browser errors occurred');
