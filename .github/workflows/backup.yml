@@ -1,0 +1,70 @@
+name: encrypted-radar-backup
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/backup.yml"]
+  schedule:
+    - cron: "43 21 * * *"
+permissions:
+  contents: read
+concurrency:
+  group: radar-backup
+  cancel-in-progress: false
+jobs:
+  backup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests cryptography
+      - name: Read and verify encrypted snapshot
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          RADAR_KEY: ${{ secrets.RADAR_KEY }}
+        run: |
+          python - <<'PY'
+          import sys, os, json, gzip, hashlib, base64, time
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+          sys.path.insert(0, "collector")
+          from kv import KV
+          key = os.environ["RADAR_KEY"].strip()
+          if len(key) < 24:
+              raise SystemExit("Backup requires a strong secret of at least 24 characters")
+          kv = KV()
+          names = ["catalog", "cube", "status", "state", "fast"]
+          for attempt in range(3):
+              before = kv.get_bytes("status")
+              data = {n: kv.get_bytes(n) for n in names}
+              after = kv.get_bytes("status")
+              if before == after == data["status"] and all(data.values()):
+                  break
+              time.sleep(10)
+          else:
+              raise SystemExit("Missing or changing snapshot")
+          for n, raw in data.items():
+              obj = json.loads(gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw)
+              if not isinstance(obj, dict):
+                  raise SystemExit("Invalid snapshot structure")
+          payload = gzip.compress(json.dumps({n:base64.b64encode(v).decode() for n,v in data.items()}).encode())
+          salt, nonce = os.urandom(16), os.urandom(12)
+          derived = Scrypt(salt=salt,length=32,n=2**17,r=8,p=1).derive(key.encode())
+          cipher = AESGCM(derived)
+          encrypted = cipher.encrypt(nonce,payload,b"radar-backup-v1")
+          assert cipher.decrypt(nonce,encrypted,b"radar-backup-v1") == payload
+          os.makedirs("backup",exist_ok=True)
+          with open("backup/radar-v1.enc","wb") as f:
+              f.write(b"RADAR1"+salt+nonce+encrypted)
+          print("Encrypted backup verified; bytes:",len(encrypted))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: radar-encrypted-backup
+          path: backup/radar-v1.enc
+          retention-days: 7
+          if-no-files-found: error
