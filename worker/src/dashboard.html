@@ -411,8 +411,8 @@ const eur = a => a ? (a.pe || (a.pu ? Math.round(a.pu*EUR_RATE) : null)) : null;
 const roomKey = r => { const n = parseInt(r,10); return !n ? "?" : n >= 4 ? "4+" : String(n); };
 
 let usingSavedSnapshot=false;
-// Explicit opt-in during real-browser equivalence tests; normal readers keep the old path.
-const MONTHLY_ENABLED=new URLSearchParams(location.search).get("monthly")==="1";
+// Verified monthly reader by default. Explicit monthly=0 retains the complete legacy path.
+const MONTHLY_ENABLED=new URLSearchParams(location.search).get("monthly")!=="0";
 const MONTHLY_SAFE_TABS=new Set(["employees","overview","hours"]);
 let historyPending=null;
 function historyDates(cube=CUBE){return cube?.__monthly?.dates || Object.keys(cube?.days||{}).sort();}
@@ -433,8 +433,9 @@ async function fetchMonth(m,manifest){
 async function monthlySnapshot(){
   const [cat,manifest,status]=await Promise.all([getJSON("catalog"),getJSON("months"),getJSON("status")]);
   if(!validateManifest(manifest,cat?.generated)||Number(status?.last_run)!==Number(cat?.generated)||status.quality==="error")throw Error("Monthly generation mismatch");
-  const months=neededMonths(manifest),parts=await Promise.all(months.map(m=>fetchMonth(m,manifest)));
-  const cube={...manifest.extra,days:Object.assign({},...parts),__monthly:manifest,__loaded:months};
+  const months=neededMonths(manifest),days={};
+  for(let i=0;i<months.length;i+=3)Object.assign(days,...await Promise.all(months.slice(i,i+3).map(m=>fetchMonth(m,manifest))));
+  const cube={...manifest.extra,days,__monthly:manifest,__loaded:months};
   if(!validSnapshot([cat,cube,status]))throw Error("Invalid monthly snapshot");
   return [cat,cube,status];
 }
@@ -467,19 +468,34 @@ async function fillHistory(){
 }
 async function startSnapshot(){
   if(MONTHLY_ENABLED){
-    try{const v=await monthlySnapshot();usingSavedSnapshot=false;return v;}catch(e){}
+    try{
+      const v=await monthlySnapshot();
+      snapshotStore("write",v,"monthly").catch(()=>{});
+      usingSavedSnapshot=false;return v;
+    }catch(e){}
   }
-  return loadSnapshot();
+  try{return await loadSnapshot();}
+  catch(error){
+    if(MONTHLY_ENABLED){
+      const v=await snapshotStore("read",undefined,"monthly").catch(()=>null);
+      if(validSnapshot(v)&&v[1].__monthly&&neededMonths(v[1].__monthly).every(m=>v[1].__loaded?.includes(m))){
+        usingSavedSnapshot=true;return v;
+      }
+    }
+    throw error;
+  }
 }
 async function getJSON(name){
   const r = await fetch(`/d/${name}?k=${encodeURIComponent(KEY)}`, {cache:name==="status"?"no-store":"no-cache",signal:AbortSignal.timeout(30000)});
   if(!r.ok) throw new Error(name+": "+r.status);
   return r.json();
 }
-async function snapshotStore(mode, value){
+async function snapshotStore(mode, value, scope="full"){
+  // Capture before removeRobot mutates the live cube. Keep the last complete backup separately.
+  const stored=mode==="write"?structuredClone(value):undefined;
   if(!KEY || !globalThis.indexedDB || !globalThis.crypto?.subtle)throw Error("Snapshot storage unavailable");
   const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(KEY));
-  const key=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
+  const key=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("")+(scope==="monthly"?":monthly":"");
   const db=await new Promise((resolve,reject)=>{
     const req=indexedDB.open("radar-last-snapshot",1);
     req.onupgradeneeded=()=>req.result.createObjectStore("snapshots");
@@ -488,7 +504,7 @@ async function snapshotStore(mode, value){
   try{return await new Promise((resolve,reject)=>{
     const tx=db.transaction("snapshots",mode==="write"?"readwrite":"readonly");
     const store=tx.objectStore("snapshots");
-    const req=mode==="write"?store.put(value,key):store.get(key);
+    const req=mode==="write"?store.put(stored,key):store.get(key);
     tx.oncomplete=()=>resolve(req.result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);
   });}finally{db.close();}
 }
@@ -2016,7 +2032,7 @@ async function checkForUpdates(){
       || Number(cat.generated)!==Number(confirmed.last_run) || Number(cat.generated)<Number(CAT.generated)
       || confirmed.quality==="error")throw Error("новый снимок ещё не полностью доступен");
     const v=[cat,cube,confirmed];
-    if(!cube.__monthly)snapshotStore("write",v).catch(()=>{});
+    snapshotStore("write",v,cube.__monthly?"monthly":"full").catch(()=>{});
     const y=window.scrollY;
     [CAT,CUBE,STATUS]=v;usingSavedSnapshot=false;refreshError="";
     applyCatalogData();

@@ -37,7 +37,7 @@ jobs:
                 await p.route('**/*',r=>new URL(r.request().url()).hostname!==host||r.request().resourceType()==='image'?r.abort():r.continue());
               }
               monthly.on('response',res=>{const u=new URL(res.url());if(u.pathname.startsWith('/d/'))requests.push({path:u.pathname,status:res.status()});});
-              await Promise.all([normal.goto(root,{waitUntil:'domcontentloaded'}),monthly.goto(root+'&monthly=1',{waitUntil:'domcontentloaded'})]);
+              await Promise.all([normal.goto(root+'&monthly=0',{waitUntil:'domcontentloaded'}),monthly.goto(root,{waitUntil:'domcontentloaded'})]);
               for(const p of [normal,monthly])await p.waitForFunction(()=>CAT?.ads&&CUBE?.days&&document.querySelector('[data-period="all"]'),{},{timeout:120000});
               const initial=await monthly.evaluate(()=>({generation:CAT.generated,months:CUBE.__loaded?.length||0,total:CUBE.__monthly?Object.keys(CUBE.__monthly.months).length:0,days:Object.keys(CUBE.days).length}));
               assert.ok(initial.months>0&&initial.months<initial.total,'No actual partial initial load');
