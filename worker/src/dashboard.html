@@ -196,8 +196,8 @@ tr.lead td{background:var(--accent-soft)}
 
 @media (max-width:640px){ .lbl{min-width:auto;width:100%} .kpi .v{font-size:22px} h1{font-size:20px} }
 
-.acard.own-boriskina{position:relative;border:2.6px solid #07853e;background:#ecf8f1;box-shadow:0 1px 7px rgba(31,95,74,.10)}
-.acard.own-boriskina .ab{background:#ecf8f1}
+.acard.own-boriskina{position:relative;border:3.38px solid #07853e;background:#bee1cd;box-shadow:0 1px 7px rgba(31,95,74,.10)}
+.acard.own-boriskina .ab{background:#bee1cd}
 .acard.own-boriskina .agent-highlight{font-weight:700}
 .acard.own-boriskina:hover{box-shadow:0 3px 11px rgba(31,95,74,.18)}
 .acard.own-boriskina:after{content:"своё";position:absolute;top:7px;right:7px;background:#087a39;color:#fff;border:1px solid rgba(255,255,255,.7);border-radius:999px;font-size:11px;line-height:1.1;font-weight:700;padding:5px 10px;box-shadow:0 1px 4px rgba(0,0,0,.17);pointer-events:none;z-index:2}
@@ -664,7 +664,7 @@ function adRows(A, onlyWithActivity){
     const placed = a.lt0 || a.lt || a.fs;
     rows.push({id, a, dv:x.dv, dp:x.dp, conv: x.dv ? x.dp/x.dv : 0, raises, promoDays, promo: promoDays>0 || promoEv,
       emp: empName(empKey(a)), ppm: eur(a) && a.a ? eur(a)/a.a : null, placed,
-      lastRaise: a.lt && placed && a.lt - placed > 600 ? a.lt : null, area:a.a||0, price:eur(a)});
+      lastRaise: a.lt && placed && a.lt - placed > 600 ? a.lt : null, area:Number.isFinite(Number(a.a)) && Number(a.a)>0 ? Number(a.a) : null, price:eur(a)});
   }
   return rows;
 }
@@ -726,7 +726,7 @@ function cardGrid(rows, mode, limitKey){
   const lim = S.limit;
   return `<div class="cgrid">${rows.slice(0, lim).map(r => adCard(r, mode)).join("")}</div>` + (rows.length > lim ? `<button class="btn more" data-more="1">Показать ещё (${rows.length-lim})</button>` : "");
 }
-const AD_SORTS = [["dp","По открытиям номера"],["dv","По просмотрам"],["conv","По конверсии"],["placed","По дате размещения"],["lastRaise","По дате поднятия"],["price","По цене"]];
+const AD_SORTS = [["dp","По открытиям номера"],["dv","По просмотрам"],["conv","По конверсии"],["placed","По дате размещения"],["lastRaise","По дате поднятия"],["price","По цене"],["area","По площади"]];
 function sortSelect(tab, def){
   const st = S.sort[tab] || {key:def, dir:-1};
   const cur = st.key || def, dir = st.dir === 1 ? 1 : -1;
