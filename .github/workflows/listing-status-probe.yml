@@ -1,0 +1,53 @@
+name: listing-status-probe
+on:
+  workflow_dispatch:
+    inputs:
+      ad_id:
+        description: Public Kufar listing number
+        required: true
+        default: "1099131561"
+  push:
+    branches: [main]
+    paths: [".github/workflows/listing-status-probe.yml"]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - run: pip install -q requests
+      - name: Read-only public detail and protected catalog probe
+        env:
+          RADAR_KEY: ${{ secrets.RADAR_KEY }}
+          AD_ID: ${{ inputs.ad_id || '1099131561' }}
+        run: |
+          python - <<'PY'
+          import os, re, requests, json, html
+          from urllib.parse import urlparse
+          aid=os.environ["AD_ID"]
+          assert aid.isdigit()
+          headers={"User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36","Accept-Language":"ru-RU,ru;q=0.9","Accept":"text/html,*/*"}
+          def probe(id,label):
+              try:
+                  r=requests.get("https://re.kufar.by/vi/"+id,headers=headers,timeout=(6,15),allow_redirects=True)
+                  h=[html.unescape(re.sub(r"<[^>]*>"," ",v)).strip() for v in re.findall(r"<(?:title|h1|h2)\b[^>]*>(.*?)</(?:title|h1|h2)>",r.text,re.I|re.S)]
+                  markers=[v[:150] for v in h if re.search(r"удал|снят|не найден|не существует|недоступ|неактив|продан|ист[её]к",v,re.I)]
+                  print(json.dumps({"probe":label,"http":r.status_code,"host":urlparse(r.url).hostname,"same_path":urlparse(r.url).path.rstrip("/")=="/vi/"+id,"redirects":len(r.history),"removal_headings":markers[:5]},ensure_ascii=False))
+              except requests.RequestException as e:
+                  print(json.dumps({"probe":label,"error":type(e).__name__}))
+          probe(aid,"requested")
+          try:
+              base="https://radar.katlinskaya-antonina.workers.dev/d/"
+              key=os.environ["RADAR_KEY"]
+              status=requests.get(base+"status",params={"k":key},timeout=30).json()
+              cat=requests.get(base+"catalog",params={"k":key},timeout=40).json()
+              a=cat.get("ads",{}).get(aid)
+              print(json.dumps({"catalog_generated":cat.get("generated"),"last_inventory_full":status.get("last_inventory_full"),"inventory_complete":status.get("inventory_complete"),"requested_record":{k:a.get(k) for k in ("act","ls","miss","suspect","direct_status") } if a else None}))
+              control=next((k for k,v in cat.get("ads",{}).items() if k!=aid and v.get("act")==1 and v.get("ls")==cat.get("generated")),None)
+              if control: probe(control,"recent_active_control")
+          except Exception as e:
+              print(json.dumps({"catalog_error":type(e).__name__}))
+          PY
