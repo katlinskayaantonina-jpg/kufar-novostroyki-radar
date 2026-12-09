@@ -20,6 +20,32 @@ jobs:
       - uses: actions/setup-node@v6
         with: { node-version: "22" }
       - run: pip install -q requests cryptography
+      - name: offline snapshot fallback tests
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const html=fs.readFileSync('worker/src/dashboard.html','utf8');
+          const start=html.indexOf('function validSnapshot(');
+          const end=html.indexOf('// ---------- сотрудники',start);
+          assert.ok(start>=0&&end>start);
+          const valid=[{ads:{},companies:{},profiles:{}},{},{last_run:123}];
+          const run=new Function('getJSON','snapshotStore', 'let usingSavedSnapshot=false;'+html.slice(start,end)+';return {loadSnapshot,validSnapshot,used:()=>usingSavedSnapshot};');
+          let saved=null;
+          const store=async(mode,v)=>mode==='write'?(saved=v):saved;
+          let api=run(async name=>valid[['catalog','cube','status'].indexOf(name)],store);
+          assert.deepEqual(await api.loadSnapshot(),valid);
+          assert.equal(api.used(),false);
+          api=run(async()=>{throw Error('offline')},store);
+          assert.deepEqual(await api.loadSnapshot(),valid);
+          assert.equal(api.used(),true);
+          api=run(async()=>({}),store);
+          assert.deepEqual(await api.loadSnapshot(),valid);
+          saved=null;
+          api=run(async()=>{throw Error('offline')},store);
+          await assert.rejects(api.loadSnapshot(),/offline/);
+          console.log('4 snapshot fallback scenarios passed');
+          JS
       - name: prepare
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
