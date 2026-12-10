@@ -8,9 +8,18 @@ async function decode(raw){
   if(!raw)return null;
   return new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("gzip"))).json();
 }
-export async function readManifest(data){
-  return decode(await data.get("cube_month_manifest",{type:"arrayBuffer"}));
+export async function manifestBytes(data){
+  const raw=await data.get("cube_primary_manifest",{type:"arrayBuffer"});
+  if(raw){
+    const value=await decode(raw);
+    if(value?.primary===true)return raw;
+    if(value?.primary!==false)throw Error("Invalid primary marker");
+  }
+  const status=await decode(await data.get("status",{type:"arrayBuffer"}));
+  if(status?.cube_storage==="monthly-primary-v1")throw Error("Primary manifest unavailable");
+  return data.get("cube_month_manifest",{type:"arrayBuffer"});
 }
+export async function readManifest(data){return decode(await manifestBytes(data));}
 export async function resolveMonth(data,month,sha,slot){
   if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)||! /^[a-f0-9]{64}$/.test(sha||"")||!["","a","b"].includes(slot||""))return null;
   const keys=slot?[monthKey(month,slot)]:[monthKey(month,""),monthKey(month,"a"),monthKey(month,"b")];

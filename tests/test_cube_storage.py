@@ -55,3 +55,22 @@ class MonthlyPrimaryTests(unittest.TestCase):
     def test_legacy_before_activation(self):
         cs.write(self.k,self.c,1)
         self.assertEqual(cs.decode(self.k.data["cube"]),self.c)
+
+    def test_journal_recovery_after_durable_state_write(self):
+        old=self.activate()
+        later={"meta":{"x":1},"days":{**self.c["days"],"2026-11-02":{"runs":[3]}}}
+        staged=cs.prepare(self.k,later,2,old)
+        self.assertEqual(cs.manifest(self.k),old)
+        self.assertEqual(cs.load_for_collection(self.k,{"last_run":1}),self.c)
+        self.assertEqual(cs.load_for_collection(self.k,{"last_run":2}),later)
+        self.assertEqual(cs.manifest(self.k),staged)
+        with self.assertRaises(RuntimeError):cs.load_for_collection(self.k,{"last_run":3})
+    def test_derivative_cannot_overwrite_authoritative_manifest(self):
+        old=self.activate()
+        self.k.put_bytes(cs.LEGACY_MANIFEST,cs.encode({"v":1,"dates":[]}))
+        self.assertEqual(cs.manifest(self.k),old)
+    def test_no_downgrade_if_primary_missing_after_cutover(self):
+        self.activate()
+        self.k.data["status"]=cs.encode({"last_run":2,"cube_storage":"monthly-primary-v1"})
+        del self.k.data[cs.MANIFEST]
+        with self.assertRaises(RuntimeError):cs.manifest(self.k)

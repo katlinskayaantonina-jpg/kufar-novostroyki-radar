@@ -642,6 +642,7 @@ def main() -> int:
     kv = KV()
     state = kv.get_json("state", default=None) or {"v": 1, "ads": {}, "profiles": {}, "last_run": 0,
                                                     "last_full_feeds": 0, "tries": {}}
+    cube = cube_storage.load_for_collection(kv, state)
     bootstrap = not state["ads"]
     prev_max_id = int(state.get("max_id") or max([0] + [int(a) for a in state["ads"] if a.isdigit()]))
     ads_state: dict = state["ads"]
@@ -924,7 +925,6 @@ def main() -> int:
         log("Ошибка сбора: " + json.dumps(dict(STATS), ensure_ascii=False))
         return 1
 
-    cube = kv.get_json("cube", default=None) or {"days": {}}
     if not state.get("fix_baseline_0810"):
         STATS["rebuilt_day"] = rebuild_day(kv, cube, "2026-10-08", ads_state)  # type: ignore[assignment]
         state["fix_baseline_0810"] = 1
@@ -1047,7 +1047,7 @@ def main() -> int:
     state["max_id"] = max([prev_max_id] + [int(a) for a in ads_state if a.isdigit()])
     state["polygon"] = polys[0] if polys else None
     prior_cube = cube_storage.manifest(kv)
-    staged_cube = cube_storage.stage(kv, cube, run_ts, prior_cube) if cube_storage.primary(prior_cube) else None
+    staged_cube = cube_storage.prepare(kv, cube, run_ts, prior_cube) if cube_storage.primary(prior_cube) else None
     size_state = kv.put_json("state", state)
     size_cube = kv.put_json("cube", cube) if staged_cube is None else sum(x["bytes"] for x in staged_cube["months"].values())
 
@@ -1073,6 +1073,7 @@ def main() -> int:
         "last_inventory_full": last_inventory_full, "status_detail_pause_until": detail_pause, **health,
         "stats": dict(STATS), "sizes": {"state": size_state, "cube": size_cube, "catalog": size_cat},
         "polygon_source": state.get("polygon_source"),
+        "cube_storage": "monthly-primary-v1" if staged_cube is not None else "legacy",
     }
     kv.put_json("status", status)
     summary = json.dumps({"sec": duration, "boot": bootstrap, "district_complete": district_complete,

@@ -1,5 +1,5 @@
 import page from "./dashboard.html";
-import {readManifest,resolveMonth,primaryFullResponse} from "./cube-api.mjs";
+import {manifestBytes,readManifest,resolveMonth,primaryFullResponse} from "./cube-api.mjs";
 import { freshnessState, readLastRun, watchdogAlive } from "./health.mjs";
 import { runCollectionSlot } from "./recovery.mjs";
 
@@ -55,7 +55,7 @@ export default {
           "Cache-Control": "no-store",
           "X-Robots-Tag": "noindex, nofollow",
           "Referrer-Policy": "no-referrer",
-          "X-Radar-Storage-Protocol": "monthly-primary-v1",
+          "X-Radar-Storage-Protocol": "monthly-primary-v2",
         },
       });
     }
@@ -69,7 +69,7 @@ export default {
       }
       const resolved=month?await resolveMonth(env.DATA,month[1],url.searchParams.get("sha"),url.searchParams.get("slot")):null;
       if(month&&!resolved)return new Response("Archive revision mismatch",{status:409,headers:HEALTH_HEADERS});
-      const body = month?resolved.body:await env.DATA.get(key, { type: "arrayBuffer" });
+      const body = month?resolved.body:key==="cube_month_manifest"?await manifestBytes(env.DATA):await env.DATA.get(key, { type: "arrayBuffer" });
       if (!body) return new Response("{}", { status: 404, headers: { "Content-Type": "application/json" } });
       // Revalidate the exact stored payload; never share the protected data publicly.
       const headers = {

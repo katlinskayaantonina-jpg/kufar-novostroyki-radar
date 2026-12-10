@@ -10,7 +10,9 @@ import json
 import re
 import time
 
-MANIFEST = "cube_month_manifest"
+LEGACY_MANIFEST = "cube_month_manifest"
+MANIFEST = "cube_primary_manifest"
+PENDING = "cube_primary_pending"
 MAX_VALUE = 25 * 1024 * 1024
 
 def encode(value):
@@ -26,6 +28,14 @@ def digest(raw):
 
 def manifest(kv):
     raw=kv._get_bytes(MANIFEST)
+    if raw is not None:
+        m=decode(raw)
+        if m.get("primary") is True:return m
+        if m.get("primary") is not False:raise RuntimeError("Invalid primary marker")
+    status=kv._get_bytes("status")
+    if status is not None and decode(status).get("cube_storage")=="monthly-primary-v1":
+        raise RuntimeError("Primary manifest is unavailable; refusing stale legacy cube")
+    raw=kv._get_bytes(LEGACY_MANIFEST)
     return decode(raw) if raw is not None else {}
 
 def primary(m):
@@ -110,8 +120,9 @@ def stage(kv,cube,generated,prior):
 
 def commit(kv,m,prior):
     # No automatic fallback to the frozen legacy file once primary is active.
-    if manifest(kv)!=prior:
-        raise RuntimeError("Manifest changed during staging")
+    current=manifest(kv)
+    if primary(prior) and current!=prior or not primary(prior) and primary(current):
+        raise RuntimeError("Primary manifest changed during staging")
     raw=encode(m)
     if len(raw)>MAX_VALUE:
         raise RuntimeError("Manifest exceeds KV value limit")
@@ -124,3 +135,34 @@ def write(kv,cube,generated):
     if not primary(prior):
         return kv.put_json("cube",cube)
     return commit(kv,stage(kv,cube,generated,prior),prior)
+
+def prepare(kv,cube,generated,prior):
+    m=stage(kv,cube,generated,prior)
+    journal=encode({"v":1,"prior_generated":prior["generated"],"candidate":m})
+    kv.put_bytes(PENDING,journal)
+    verify(kv,PENDING,journal)
+    return m
+
+def load_for_collection(kv,state):
+    """Recover a verified staged month revision only if durable counter state advanced.
+
+    If state never advanced, ignore the abandoned staged revision. Never guess.
+    A collector holds the same GitHub concurrency lock as activation.
+    """
+    current=manifest(kv)
+    if not primary(current):
+        raw=kv._get_bytes("cube")
+        return decode(raw) if raw else {"days":{}}
+    generated=state.get("last_run")
+    if generated==current["generated"]:
+        return read(kv,current,False)
+    pending=kv._get_bytes(PENDING)
+    if pending is None:
+        raise RuntimeError("Counter state and primary history disagree; missing verified journal")
+    journal=decode(pending)
+    candidate=journal.get("candidate",{})
+    if journal.get("v")!=1 or journal.get("prior_generated")!=current["generated"] or candidate.get("generated")!=generated or not primary(candidate) or generated<=current["generated"]:
+        raise RuntimeError("Counter state and primary history disagree; journal does not match")
+    cube=read(kv,candidate,False)
+    commit(kv,candidate,current)
+    return cube
