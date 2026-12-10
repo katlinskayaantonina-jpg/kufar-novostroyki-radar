@@ -1,0 +1,37 @@
+name: Activate verified primary monthly history
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/activate-monthly-primary.yml"]
+permissions:
+  contents: write
+concurrency:
+  group: collector
+  cancel-in-progress: false
+jobs:
+  activate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - run: pip install -q requests cryptography
+      - name: Require offline regressions before cutover
+        run: |
+          python -m unittest discover -s tests -v
+          node --test worker/tests/cube-api.test.mjs worker/tests/monthly-api.test.mjs
+      - name: Verify permanent checkpoint and activate exact month storage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          RADAR_KEY: ${{ secrets.RADAR_KEY }}
+        run: python .github/scripts/activate_monthly_primary.py
