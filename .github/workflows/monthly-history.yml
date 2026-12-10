@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [".github/workflows/monthly-history.yml", ".github/scripts/monthly_history.py"]
+    paths: [".github/workflows/monthly-history.yml", ".github/scripts/monthly_history.py", ".github/scripts/consistent_history.py"]
   workflow_run:
     workflows: ["collect"]
     types: [completed]
