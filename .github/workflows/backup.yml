@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
     paths: [".github/workflows/backup.yml"]
+  workflow_run:
+    workflows: ["Activate verified primary monthly history"]
+    types: [completed]
   schedule:
     - cron: "43 21 * * *"
 permissions:
@@ -13,6 +16,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   backup:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -38,13 +42,27 @@ jobs:
               raise SystemExit("Backup requires a strong secret of at least 24 characters")
           kv = KV()
           names = ["catalog", "cube", "status", "state", "fast"]
-          for attempt in range(3):
-              before = kv.get_bytes("status")
-              data = {n: kv.get_bytes(n) for n in names}
-              after = kv.get_bytes("status")
-              if before == after == data["status"] and all(data.values()):
+          for attempt in range(16):
+              try:
+                  import cube_storage as cs
+                  manifest = cs.manifest(kv)
+                  before = kv.get_bytes("status")
+                  data = {n: kv.get_bytes(n) for n in names}
+                  after = kv.get_bytes("status")
+                  if before != after or before != data["status"] or not all(data.values()):
+                      raise RuntimeError("Snapshot changed")
+                  status,state,catalog,cube=(cs.decode(data[n]) for n in ("status","state","catalog","cube"))
+                  last=max((t for d in cube["days"].values() for t in d.get("runs",[]) if isinstance(t,(int,float))),default=0)
+                  marks=[status.get("last_run"),state.get("last_run"),catalog.get("generated"),last]
+                  if cs.primary(manifest):
+                      marks.append(manifest["generated"])
+                      if cs.manifest(kv)!=manifest:raise RuntimeError("Manifest changed")
+                  if status.get("quality")=="error" or not marks[0] or len(set(marks))!=1:
+                      raise RuntimeError("Snapshot generation mismatch")
+                  print(json.dumps({"backup_generation":marks[0],"primary":cs.primary(manifest),"days":len(cube["days"])}))
                   break
-              time.sleep(10)
+              except (RuntimeError, ValueError, TypeError, KeyError):
+                  time.sleep(10)
           else:
               raise SystemExit("Missing or changing snapshot")
           for n, raw in data.items():
