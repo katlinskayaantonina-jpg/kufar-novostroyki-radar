@@ -1,6 +1,9 @@
 name: Kufar monthly browser equivalence
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows: ["Activate verified primary monthly history"]
+    types: [completed]
   push:
     branches: [main]
     paths: [".github/workflows/monthly-browser.yml"]
@@ -8,6 +11,7 @@ permissions:
   contents: read
 jobs:
   compare:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
@@ -20,6 +24,7 @@ jobs:
       - name: Compare normal and monthly reader, without exposing credentials or data
         env:
           RADAR_KEY: ${{ secrets.RADAR_KEY }}
+          REQUIRE_PRIMARY: ${{ github.event_name == 'workflow_run' && 'true' || 'false' }}
         run: |
           node <<'JS'
           const {chromium}=require('playwright');
@@ -39,8 +44,9 @@ jobs:
               monthly.on('response',res=>{const u=new URL(res.url());if(u.pathname.startsWith('/d/'))requests.push({path:u.pathname,status:res.status()});});
               await Promise.all([normal.goto(root+'&monthly=0',{waitUntil:'domcontentloaded'}),monthly.goto(root,{waitUntil:'domcontentloaded'})]);
               for(const p of [normal,monthly])await p.waitForFunction(()=>CAT?.ads&&CUBE?.days&&document.querySelector('[data-period="all"]'),{},{timeout:120000});
-              const initial=await monthly.evaluate(()=>({generation:CAT.generated,months:CUBE.__loaded?.length||0,total:CUBE.__monthly?Object.keys(CUBE.__monthly.months).length:0,days:Object.keys(CUBE.days).length}));
+              const initial=await monthly.evaluate(()=>({primary:CUBE.__monthly?.primary===true,generation:CAT.generated,months:CUBE.__loaded?.length||0,total:CUBE.__monthly?Object.keys(CUBE.__monthly.months).length:0,days:Object.keys(CUBE.days).length}));
               assert.ok(initial.months>0&&initial.months<initial.total,'No actual partial initial load');
+              if(process.env.REQUIRE_PRIMARY==='true')assert.equal(initial.primary,true,'Primary cutover not actually used');
               assert.equal(await normal.evaluate(()=>CAT.generated),initial.generation,'Generation changed during test');
               const compare=async(tab,period)=>{
                 for(const p of [normal,monthly]){
