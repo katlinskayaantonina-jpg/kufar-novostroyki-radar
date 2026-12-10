@@ -122,6 +122,18 @@ jobs:
           status=obj(data["status"]);state=obj(data["state"]);cat=obj(data["catalog"])
           if before!=after or before!=data["status"] or inventory!=list_raw() or state.get("last_run")!=cat.get("generated") or cat.get("generated")!=status.get("last_run"):
               raise RuntimeError("Collection changed; no archive was published")
+          import cube_storage as cs
+          primary=cs.manifest(kv)
+          cube=obj(data["cube"])
+          last_cube=max((t for d in cube["days"].values() for t in d.get("runs",[]) if isinstance(t,(int,float))),default=0)
+          if status.get("quality")=="error" or last_cube!=status["last_run"]:
+              raise RuntimeError("Cube and collection generation mismatch")
+          if cs.primary(primary) and (primary["generated"]!=last_cube or cs.read(kv,primary,False)!=cube):
+              raise RuntimeError("Archive is not the committed primary cube")
+          if previous and not set(obj(base64.b64decode(previous["data"]["cube"]))["days"]).issubset(cube["days"]):
+              raise RuntimeError("Historical cube dates disappeared; refuse incomplete archive")
+          if not set(prior).issubset(inventory):
+              raise RuntimeError("Previously archived raw source key missing; investigate before publishing")
           manifest={};accumulated=dict(prior)
           for name,b in list(data.items()):
               x=obj(b);m={"bytes":len(b),"sha256":digest(b)}
@@ -153,5 +165,5 @@ jobs:
               gh("release","download",tag,"-R",repo,"-p",name,"-D",restore)
               downloaded=Path(restore,name).read_bytes()
               assert digest(downloaded)==sha and unpack(downloaded)==package
-          print(json.dumps({"verified":True,"release":tag,"asset":name,"archive_bytes":len(encrypted),"raw_days_preserved":len(accumulated),"raw_rows_preserved":sum(x["rows"] for x in accumulated.values()),"raw_days_written":sum(n.startswith("raw:") for n in data),"cube_days":len(obj(data["cube"])["days"]),"catalog_ads":len(cat["ads"]),"source_last_run":status["last_run"],"production_writes":0}))
+          print(json.dumps({"verified":True,"release":tag,"asset":name,"archive_bytes":len(encrypted),"raw_days_preserved":len(accumulated),"raw_rows_preserved":sum(x["rows"] for x in accumulated.values()),"raw_days_written":sum(n.startswith("raw:") for n in data),"cube_days":len(cube["days"]),"monthly_primary":cs.primary(primary),"last_cube_run":last_cube,"catalog_ads":len(cat["ads"]),"source_last_run":status["last_run"],"production_writes":0}))
           PY

@@ -1,0 +1,41 @@
+{
+  "repo": "katlinskayaantonina-jpg/kufar-novostroyki-radar",
+  "sources": [
+    "collect"
+  ],
+  "targets": [
+    [
+      "permanent-history.yml",
+      "archive",
+      2,
+      18,
+      null,
+      "collect.yml"
+    ],
+    [
+      "backup.yml",
+      "backup",
+      0,
+      43
+    ],
+    [
+      "verify-backup.yml",
+      "verify",
+      1,
+      15,
+      "backup.yml"
+    ],
+    [
+      "capacity-audit.yml",
+      "audit",
+      7,
+      40
+    ],
+    [
+      "live-period-performance.yml",
+      "browser",
+      7,
+      10
+    ]
+  ]
+}
