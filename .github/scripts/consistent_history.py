@@ -39,7 +39,17 @@ def verify_primary(kv,attempts=16):
             legacy_run=latest_run(legacy)
             if not set(legacy["days"]).issubset(cube["days"]) or legacy_run>marks[0]:
                 raise RuntimeError("Primary history is missing legacy days")
-            return {"verified":True,"primary":True,"generated":marks[0],"last_cube_run":marks[-1],
+            # A day alone is not proof of retention: each pre-cutover run must remain.
+            legacy_count=0;run_count=0
+            for day,old in legacy["days"].items():
+                old_runs=old.get("runs",[])
+                current_runs=cube["days"][day].get("runs",[])
+                if not set(old_runs).issubset(current_runs):
+                    raise RuntimeError("Primary history lost pre-cutover observations")
+                legacy_count+=len(old_runs)
+            run_count=sum(len(d.get("runs",[])) for d in cube["days"].values())
+            if run_count<legacy_count:raise RuntimeError("Run count decreased")
+            return {"verified":True,"legacy_runs":legacy_count,"primary_runs":run_count,"new_runs":run_count-legacy_count,"primary":True,"generated":marks[0],"last_cube_run":marks[-1],
                     "legacy_last_run":legacy_run,"legacy_sha256":cs.digest(legacy_raw),
                     "advanced_past_legacy":marks[0]>legacy_run,"days":len(cube["days"]),
                     "months":len(manifest["months"]),"monthly_bytes":sum(x["bytes"] for x in manifest["months"].values()),
