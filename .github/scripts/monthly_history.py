@@ -3,6 +3,7 @@ import gzip, hashlib, json, os, re, sys, time
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"collector"))
 from kv import KV
+import cube_storage as cs
 
 def encode(obj):
     return gzip.compress(json.dumps(obj,ensure_ascii=False,separators=(",",":"),sort_keys=False).encode(),compresslevel=6,mtime=0)
@@ -32,6 +33,11 @@ def assemble(extra,parts):
     return {**extra,"days":days}
 
 def publish(kv):
+    primary=cs.manifest(kv)
+    if cs.primary(primary):
+        cube=cs.read(kv,primary)
+        print(json.dumps({"verified":True,"primary":True,"days":len(cube["days"]),"months":len(primary["months"]),"source_writes":0,"deleted_keys":0}))
+        return
     for attempt in range(3):
         before=kv.get_bytes("status")
         source=kv.get_bytes("cube")
@@ -72,6 +78,8 @@ def publish(kv):
     manifest={"v":1,"generated":status["last_run"],"source_sha256":digest(source),"dates":dates,"first_full":first_full,"extra":extra,"months":meta}
     if kv.get_bytes("status")!=before or digest(kv.get_bytes("cube"))!=digest(source):
         raise RuntimeError("Collector advanced; old manifest kept and client must fall back")
+    if cs.primary(cs.manifest(kv)):
+        raise RuntimeError("Primary storage activated; derivative must not overwrite it")
     if manifest!=prior:
         kv.put_bytes("cube_month_manifest",encode(manifest))
     for delay in (1,2,4,8,15,30,30):

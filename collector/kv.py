@@ -65,7 +65,7 @@ class KV:
     def _url(self, key: str) -> str:
         return f"{API}/accounts/{self.account}/storage/kv/namespaces/{self.ns}/values/{requests.utils.quote(key, safe='')}"
 
-    def get_bytes(self, key: str) -> bytes | None:
+    def _get_bytes(self, key: str) -> bytes | None:
         r = self._req("GET", self._url(key))
         if r.status_code == 404:
             return None
@@ -81,8 +81,21 @@ class KV:
         if not ok:
             raise RuntimeError(f"KV PUT {key}: HTTP {r.status_code} {r.text[:200]}")
 
+    def get_bytes(self, key: str) -> bytes | None:
+        if key == "cube":
+            import cube_storage as cs
+            m = cs.manifest(self)
+            if cs.primary(m):
+                return cs.encode(cs.read(self, m))
+        return self._get_bytes(key)
+
     def get_json(self, key: str, default=None):
-        raw = self.get_bytes(key)
+        if key == "cube":
+            import cube_storage as cs
+            m = cs.manifest(self)
+            if cs.primary(m):
+                return cs.read(self, m)
+        raw = self._get_bytes(key)
         if raw is None:
             return default
         if raw[:2] == b"\x1f\x8b":

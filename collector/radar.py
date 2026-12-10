@@ -28,6 +28,7 @@ import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from kv import KV  # noqa: E402
+import cube_storage  # noqa: E402
 import geo  # noqa: E402
 from listing_status import observe_absence, confirm_missing, probe_missing_details, detail_pause_until, next_detail_pause  # noqa: E402
 
@@ -1046,7 +1047,7 @@ def main() -> int:
     state["max_id"] = max([prev_max_id] + [int(a) for a in ads_state if a.isdigit()])
     state["polygon"] = polys[0] if polys else None
     size_state = kv.put_json("state", state)
-    size_cube = kv.put_json("cube", cube)
+    size_cube = cube_storage.write(kv, cube, run_ts)
 
     catalog_fields = ("c", "pid", "cn", "t", "r", "yb", "a", "fl", "ft", "pu", "pe", "ad", "lt", "lt0", "fs", "ls", "act", "fv", "fh", "pb4",
                       "img", "ni", "hl", "pp", "rb", "nw", "v", "p", "miss", "suspect", "gone_at", "gone_source", "direct_status", "direct_checked_at")
