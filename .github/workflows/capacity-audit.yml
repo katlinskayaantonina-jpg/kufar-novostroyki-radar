@@ -1,0 +1,28 @@
+name: Kufar growing dataset capacity audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/capacity-audit.yml",".github/scripts/capacity_audit.py"]
+  schedule:
+    - cron: "40 4 * * *"
+permissions:
+  contents: read
+concurrency:
+  group: kufar-capacity-audit
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests
+      - name: Check real dataset sizes and exact partition reconstruction without production writes
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: python .github/scripts/capacity_audit.py
