@@ -424,7 +424,9 @@ function validateManifest(m,generated){
   return m?.v===1&&Number(m.generated)===Number(generated)&&Array.isArray(m.dates)&&m.dates.every(d=>/^\d{4}-\d{2}-\d{2}$/.test(d))&&m.months&&Object.keys(m.months).every(k=>/^\d{4}-\d{2}$/.test(k)&&/^[a-f0-9]{64}$/.test(m.months[k].sha256));
 }
 async function fetchMonth(m,manifest){
-  const r=await fetch("/d/month/"+m+"?k="+encodeURIComponent(KEY)+"&sha="+manifest.months[m].sha256,{cache:"no-cache",signal:AbortSignal.timeout(30000)});
+  const meta=manifest.months[m],slot=manifest.primary===true?meta.key.split(":").at(-1):"";
+  if(slot&&!["a","b"].includes(slot))throw Error("Invalid monthly slot");
+  const r=await fetch("/d/month/"+m+"?k="+encodeURIComponent(KEY)+"&sha="+meta.sha256+(slot?"&slot="+slot:""),{cache:"no-cache",signal:AbortSignal.timeout(30000)});
   if(!r.ok||r.headers.get("ETag")!=='"'+manifest.months[m].sha256+'"')throw Error("Monthly revision not available");
   const p=await r.json(),expected=manifest.dates.filter(d=>d.startsWith(m+"-"));
   if(!p?.days||JSON.stringify(Object.keys(p.days).sort())!==JSON.stringify(expected))throw Error("Incomplete monthly archive");
@@ -460,7 +462,7 @@ async function fillHistory(){
   }catch(error){
     const [full,status]=await Promise.all([getJSON("cube"),getJSON("status")]);
     if(CAT!==cat||CUBE!==old)return;
-    if(Number(status.last_run)!==Number(cat.generated)||status.quality==="error"||!full?.days)throw error;
+    if(Number(status.last_run)!==Number(cat.generated)||status.quality==="error"||!full?.days||(full.__generation!==undefined&&Number(full.__generation)!==Number(cat.generated)))throw error;
     snapshotStore("write",[cat,full,status]).catch(()=>{});
     CUBE=full;STATUS=status;
     applyCatalogData();
@@ -486,9 +488,22 @@ async function startSnapshot(){
   }
 }
 async function getJSON(name){
+  // Full-history consumers also read the primary month store, not stale legacy data.
+  if(name==="cube"){
+    const manifest=await getJSON("months").catch(()=>null);
+    if(manifest?.primary===true){
+      if(!validateManifest(manifest,manifest.generated))throw Error("Invalid primary manifest");
+      const months=Object.keys(manifest.months),days={};
+      for(let i=0;i<months.length;i+=3)Object.assign(days,...await Promise.all(months.slice(i,i+3).map(m=>fetchMonth(m,manifest))));
+      if(JSON.stringify(Object.keys(days).sort())!==JSON.stringify(manifest.dates))throw Error("Incomplete full history");
+      return {...manifest.extra,days,__generation:manifest.generated};
+    }
+  }
   const r = await fetch(`/d/${name}?k=${encodeURIComponent(KEY)}`, {cache:name==="status"?"no-store":"no-cache",signal:AbortSignal.timeout(30000)});
   if(!r.ok) throw new Error(name+": "+r.status);
-  return r.json();
+  const value=await r.json();
+  if(name==="cube"&&r.headers.get("X-Radar-Generation"))value.__generation=Number(r.headers.get("X-Radar-Generation"));
+  return value;
 }
 async function snapshotStore(mode, value, scope="full"){
   // Capture before removeRobot mutates the live cube. Keep the last complete backup separately.
@@ -508,7 +523,7 @@ async function snapshotStore(mode, value, scope="full"){
     tx.oncomplete=()=>resolve(req.result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);
   });}finally{db.close();}
 }
-function validSnapshot(v){return Array.isArray(v)&&v.length===3&&v[0]?.ads&&v[0]?.companies&&v[0]?.profiles&&v[1]&&typeof v[1]==="object"&&v[2]?.last_run;}
+function validSnapshot(v){return Array.isArray(v)&&v.length===3&&v[0]?.ads&&v[0]?.companies&&v[0]?.profiles&&v[1]&&typeof v[1]==="object"&&v[2]?.last_run&&(v[1].__generation===undefined||Number(v[1].__generation)===Number(v[0].generated)&&Number(v[1].__generation)===Number(v[2].last_run));}
 async function loadSnapshot(){
   try{
     const v=await Promise.all([getJSON("catalog"),getJSON("cube"),getJSON("status")]);

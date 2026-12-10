@@ -1046,8 +1046,10 @@ def main() -> int:
     state["last_run"] = run_ts
     state["max_id"] = max([prev_max_id] + [int(a) for a in ads_state if a.isdigit()])
     state["polygon"] = polys[0] if polys else None
+    prior_cube = cube_storage.manifest(kv)
+    staged_cube = cube_storage.stage(kv, cube, run_ts, prior_cube) if cube_storage.primary(prior_cube) else None
     size_state = kv.put_json("state", state)
-    size_cube = cube_storage.write(kv, cube, run_ts)
+    size_cube = kv.put_json("cube", cube) if staged_cube is None else sum(x["bytes"] for x in staged_cube["months"].values())
 
     catalog_fields = ("c", "pid", "cn", "t", "r", "yb", "a", "fl", "ft", "pu", "pe", "ad", "lt", "lt0", "fs", "ls", "act", "fv", "fh", "pb4",
                       "img", "ni", "hl", "pp", "rb", "nw", "v", "p", "miss", "suspect", "gone_at", "gone_source", "direct_status", "direct_checked_at")
@@ -1060,6 +1062,8 @@ def main() -> int:
         "ads": {aid: {k: s.get(k) for k in catalog_fields if s.get(k) not in (None, "")} for aid, s in ads_state.items()},
     }
     size_cat = kv.put_json("catalog", catalog)
+    if staged_cube is not None:
+        size_cube = cube_storage.commit(kv, staged_cube, prior_cube)
 
     duration = round(time.time() - t_start)
     status = {
