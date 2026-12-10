@@ -4,7 +4,7 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"collector"))
 from kv import KV
 import cube_storage as cs
-from consistent_history import consistent_legacy
+from consistent_history import consistent_legacy, verify_primary
 
 def encode(obj):
     return gzip.compress(json.dumps(obj,ensure_ascii=False,separators=(",",":"),sort_keys=False).encode(),compresslevel=6,mtime=0)
@@ -36,8 +36,7 @@ def assemble(extra,parts):
 def publish(kv):
     primary=cs.manifest(kv)
     if cs.primary(primary):
-        cube=cs.read(kv,primary)
-        print(json.dumps({"verified":True,"primary":True,"days":len(cube["days"]),"months":len(primary["months"]),"source_writes":0,"deleted_keys":0}))
+        print(json.dumps(verify_primary(kv)))
         return
     data=consistent_legacy(kv)
     before=data["status"];source=data["cube"]
@@ -73,7 +72,8 @@ def publish(kv):
     if kv.get_bytes("status")!=before or digest(kv.get_bytes("cube"))!=digest(source):
         raise RuntimeError("Collector advanced; old manifest kept and client must fall back")
     if cs.primary(cs.manifest(kv)):
-        raise RuntimeError("Primary storage activated; derivative must not overwrite it")
+        print(json.dumps(verify_primary(kv)))
+        return
     if manifest!=prior:
         kv.put_bytes("cube_month_manifest",encode(manifest))
     for delay in (1,2,4,8,15,30,30):

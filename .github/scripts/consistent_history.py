@@ -15,3 +15,36 @@ def consistent_legacy(kv,attempts=16):
                 return data
         time.sleep(10)
     raise RuntimeError("No matching complete legacy generation; source untouched")
+
+def latest_run(cube):
+    return max((t for d in cube["days"].values() for t in d.get("runs",[]) if isinstance(t,(int,float))),default=0)
+
+def verify_primary(kv,attempts=16):
+    """Read-only proof of a coherent committed month revision, without legacy downgrade."""
+    for attempt in range(attempts):
+        try:
+            manifest=cs.manifest(kv)
+            if not cs.primary(manifest):
+                raise RuntimeError("Primary not yet visible")
+            before=kv._get_bytes("status")
+            status=cs.decode(before)
+            state=cs.decode(kv._get_bytes("state"))
+            catalog=cs.decode(kv._get_bytes("catalog"))
+            cube=cs.read(kv,manifest,False)
+            marks=[status.get("last_run"),state.get("last_run"),catalog.get("generated"),manifest["generated"],latest_run(cube)]
+            if status.get("quality")=="error" or not marks[0] or len(set(marks))!=1 or kv._get_bytes("status")!=before or cs.manifest(kv)!=manifest:
+                raise RuntimeError("Primary generation is not coherent yet")
+            legacy_raw=kv._get_bytes("cube")
+            legacy=cs.decode(legacy_raw)
+            legacy_run=latest_run(legacy)
+            if not set(legacy["days"]).issubset(cube["days"]) or legacy_run>marks[0]:
+                raise RuntimeError("Primary history is missing legacy days")
+            return {"verified":True,"primary":True,"generated":marks[0],"last_cube_run":marks[-1],
+                    "legacy_last_run":legacy_run,"legacy_sha256":cs.digest(legacy_raw),
+                    "advanced_past_legacy":marks[0]>legacy_run,"days":len(cube["days"]),
+                    "months":len(manifest["months"]),"monthly_bytes":sum(x["bytes"] for x in manifest["months"].values()),
+                    "largest_month_bytes":max(x["bytes"] for x in manifest["months"].values()),
+                    "source_writes":0,"deleted_keys":0}
+        except (RuntimeError,ValueError,TypeError,KeyError):
+            if attempt==attempts-1:raise RuntimeError("No coherent committed primary generation") from None
+            time.sleep(10)
