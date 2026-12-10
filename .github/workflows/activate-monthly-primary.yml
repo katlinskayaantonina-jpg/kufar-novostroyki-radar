@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [".github/workflows/activate-monthly-primary.yml"]
+    paths: [".github/workflows/activate-monthly-primary.yml", ".github/scripts/activate_monthly_primary.py"]
 permissions:
   contents: write
 concurrency:

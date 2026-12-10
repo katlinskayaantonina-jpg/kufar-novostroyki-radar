@@ -10,6 +10,7 @@ from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"collector"))
 from kv import KV
 import cube_storage as cs
+from consistent_history import consistent_legacy
 
 HOST="https://radar.katlinskaya-antonina.workers.dev"
 REPO="katlinskayaantonina-jpg/kufar-novostroyki-radar"
@@ -69,15 +70,13 @@ def main():
     if cs.primary(prior):
         cube=cs.read(kv,prior);check_api(prior,cube)
         print(json.dumps({"verified":True,"already_primary":True,"days":len(cube["days"])}));return
-    status=kv._get_bytes("status");state=kv._get_bytes("state");catalog=kv._get_bytes("catalog");legacy=kv._get_bytes("cube")
-    assert all((status,state,catalog,legacy))
+    snapshot=consistent_legacy(kv)
+    status,state,catalog,legacy,fast=(snapshot[n] for n in ("status","state","catalog","cube","fast"))
     current=cs.decode(status);generated=current["last_run"]
-    assert current["quality"]!="error" and cs.decode(state)["last_run"]==generated==cs.decode(catalog)["generated"]
     cube=cs.decode(legacy)
     assert len(cube["days"])>=80
     assert prior and not cs.primary(prior)
     # Durable encrypted cutover checkpoint includes all operational core data.
-    fast=kv._get_bytes("fast");assert fast
     saved=checkpoint({"state":state,"catalog":catalog,"cube":legacy,"status":status,"fast":fast,"cube_month_manifest":cs.encode(prior)},generated)
     staged=cs.stage(kv,cube,generated,prior)
     assert cs.read(kv,staged,False)==cube

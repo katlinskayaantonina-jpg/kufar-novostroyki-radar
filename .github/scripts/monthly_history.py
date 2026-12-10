@@ -4,6 +4,7 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"collector"))
 from kv import KV
 import cube_storage as cs
+from consistent_history import consistent_legacy
 
 def encode(obj):
     return gzip.compress(json.dumps(obj,ensure_ascii=False,separators=(",",":"),sort_keys=False).encode(),compresslevel=6,mtime=0)
@@ -38,16 +39,9 @@ def publish(kv):
         cube=cs.read(kv,primary)
         print(json.dumps({"verified":True,"primary":True,"days":len(cube["days"]),"months":len(primary["months"]),"source_writes":0,"deleted_keys":0}))
         return
-    for attempt in range(3):
-        before=kv.get_bytes("status")
-        source=kv.get_bytes("cube")
-        cat=kv.get_json("catalog")
-        after=kv.get_bytes("status")
-        status=decode(before)
-        if before==after and status.get("quality")!="error" and cat.get("generated")==status.get("last_run"):
-            break
-        time.sleep(3)
-    else:raise RuntimeError("No consistent complete source")
+    data=consistent_legacy(kv)
+    before=data["status"];source=data["cube"]
+    status=decode(before)
     cube=decode(source)
     extra,parts=split(cube)
     assert assemble(extra,parts)==cube
