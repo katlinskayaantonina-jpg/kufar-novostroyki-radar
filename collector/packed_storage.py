@@ -24,7 +24,11 @@ def raw_get(kv,key):
 
 def enabled(kv):
     raw=raw_get(kv,MODE)
-    if raw is None:return False
+    if raw is None:
+        status=raw_get(kv,"status")
+        if status is not None and cs.decode(status).get("partition_storage")==FORMAT:
+            raise RuntimeError("Primary partition marker unavailable; refusing frozen legacy data")
+        return False
     if cs.decode(raw)!={"primary":True,"format":FORMAT}:
         raise RuntimeError("Invalid partition primary marker")
     return True
