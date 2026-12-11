@@ -1,0 +1,65 @@
+name: Kufar emergency recovery verification
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/kufar-recovery-check.yml"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Require repaired dashboard deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          id=$(gh run list -R "$GITHUB_REPOSITORY" -w deploy.yml --commit 4609aeecded17095a8cf4108b43576772d118cac -L 1 --json databaseId --jq '.[0].databaseId')
+          test -n "$id" && test "$id" != null
+          gh run watch "$id" -R "$GITHUB_REPOSITORY" --exit-status --interval 5
+      - run: |
+          npm install --no-save playwright@1
+          npx playwright install chromium
+      - name: Check real page and data loading
+        env:
+          RADAR_KEY: ${{ secrets.RADAR_KEY }}
+        run: |
+          node <<'JS'
+          const {chromium}=require('playwright');
+          const assert=require('node:assert/strict');
+          const host='radar.katlinskaya-antonina.workers.dev',key=process.env.RADAR_KEY;
+          console.log('::add-mask::'+encodeURIComponent(key));
+          (async()=>{
+            const b=await chromium.launch();
+            try{
+              const p=await b.newPage({viewport:{width:1440,height:1000}});
+              const errors=[];
+              p.on('pageerror',()=>errors.push(true));
+              p.on('response',r=>{const u=new URL(r.url());if(u.hostname===host&&u.pathname.startsWith('/d/'))console.log(JSON.stringify({path:u.pathname,status:r.status(),format:r.headers()['x-radar-storage']||null}));});
+              await p.route('**/*',r=>new URL(r.request().url()).hostname!==host||r.request().resourceType()==='image'?r.abort():r.continue());
+              await p.goto('https://'+host+'/?k='+encodeURIComponent(key),{waitUntil:'domcontentloaded'});
+              const info=await p.evaluate(async()=>{
+                const results={};
+                for(const n of ['status','catalog','fast']){
+                  try{
+                    const r=await fetch('/d/'+n+'?k='+encodeURIComponent(new URLSearchParams(location.search).get('k')),{cache:'no-store'});
+                    const obj=await r.json();
+                    results[n]={http:r.status,records:obj.ads?Object.keys(obj.ads).length:null,generation:obj.generated||obj.updated||obj.last_run||null,quality:obj.quality||null};
+                  }catch(e){results[n]={parse_failed:true};}
+                }
+                return results;
+              });
+              console.log(JSON.stringify({api:info}));
+              await p.waitForFunction(()=>typeof CAT!=='undefined'&&CAT?.ads&&CUBE?.days&&document.querySelector('[data-period="all"]'),{},{timeout:90000});
+              console.log(JSON.stringify({page_ready:true,records:await p.evaluate(()=>Object.keys(CAT.ads).length),generation:await p.evaluate(()=>CAT.generated),page_errors:errors.length}));
+              assert.equal(info.catalog.http,200);
+              assert.equal(errors.length,0);
+            }finally{await b.close();}
+          })().catch(()=>{console.error('Live browser verification failed; credentials suppressed');process.exitCode=1;});
+          JS
