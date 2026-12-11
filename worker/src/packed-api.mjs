@@ -12,14 +12,14 @@ async function decode(raw){
   return JSON.parse(new TextDecoder().decode(raw));
 }
 const fail=(msg,status=503)=>new Response(msg,{status,headers:{"Cache-Control":"no-store","X-Robots-Tag":"noindex"}});
-export async function packedResponse(data,name,request){
+export async function packedResponse(data,name,request,preview=false){
   if(!NAMES.has(name))return null;
   const mode=await decode(await data.get("partition-mode-v2",OPTIONS));
-  if(!mode){
+  if(!mode||(mode.primary===false&&mode.format===FORMAT)){
     const status=await decode(await data.get("status",OPTIONS));
-    return status?.partition_storage===FORMAT?fail("Primary partition marker unavailable"):null;
-  }
-  if(mode.primary!==true||mode.format!==FORMAT)return fail("Invalid primary partition marker");
+    if(status?.partition_storage===FORMAT)return fail("Primary partition marker unavailable");
+    if(!preview)return null;
+  }else if(mode.primary!==true||mode.format!==FORMAT)return fail("Invalid primary partition marker");
   const m=await decode(await data.get("partition-manifest-v2:"+name,OPTIONS));
   if(!m||m.format!==FORMAT||m.name!==name||!["a","b"].includes(m.slot)||
       !Array.isArray(m.packs)||m.packs.length<1||m.packs.length>4||
