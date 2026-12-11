@@ -1,4 +1,5 @@
 import page from "./dashboard.html";
+import { packedResponse } from "./packed-api.mjs";
 import {manifestBytes,readManifest,resolveMonth,primaryFullResponse} from "./cube-api.mjs";
 import { freshnessState, readLastRun, watchdogAlive } from "./health.mjs";
 import { runCollectionSlot } from "./recovery.mjs";
@@ -56,6 +57,7 @@ export default {
           "X-Robots-Tag": "noindex, nofollow",
           "Referrer-Policy": "no-referrer",
           "X-Radar-Storage-Protocol": "monthly-primary-v2",
+          "X-Radar-Partition-Protocol": "packed16-v2",
         },
       });
     }
@@ -63,6 +65,10 @@ export default {
     const month = url.pathname.match(/^\/d\/month\/(\d{4}-(?:0[1-9]|1[0-2]))$/);
     const key = month ? "cube-month:"+month[1] : url.pathname==="/d/months" ? "cube_month_manifest" : m && DATA_KEYS.has(m[1]) ? m[1] : null;
     if (key && request.method==="GET") {
+      if(key==="catalog"||key==="fast"){
+        const packed=await packedResponse(env.DATA,key,request);
+        if(packed)return packed;
+      }
       if(key==="cube"){
         const manifest=await readManifest(env.DATA);
         if(manifest?.primary===true)return primaryFullResponse(env.DATA,manifest);
