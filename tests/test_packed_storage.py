@@ -57,3 +57,11 @@ class PackedTests(unittest.TestCase):
         w=self.kv.writes
         p.write(self.kv,"state",self.value)
         self.assertEqual(w,self.kv.writes)
+
+    def test_collector_native_json_types(self):
+        value={**self.value,"polygon":[(27.5,53.9),(27.6,53.8)],"numeric_keys":{123:"x"}}
+        m=p.stage(self.kv,"state",value)
+        p.publish(self.kv,"state",m,None)
+        raw=gzip.decompress(p.read_bytes(self.kv,"state"))
+        self.assertEqual(raw,json.dumps(value,ensure_ascii=False,separators=(",",":")).encode())
+        self.assertEqual(json.loads(raw)["polygon"],[[27.5,53.9],[27.6,53.8]])
