@@ -5,11 +5,14 @@ on:
     types: [completed]
     branches: [main]
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/partition-postcheck.yml"]
 permissions:
   contents: read
   actions: write
 concurrency:
-  group: packed-production-acceptance
+  group: collector
   cancel-in-progress: false
 jobs:
   verify:
@@ -30,17 +33,32 @@ jobs:
         id: source
         run: python .github/scripts/verify_packed_production.py
       - uses: actions/upload-artifact@v4
+        id: backup
         if: steps.source.outputs.ready == 'true'
         with:
           name: kufar-packed-production-backup
           path: packed-acceptance/acceptance.enc
           retention-days: 7
           if-no-files-found: error
-      - uses: actions/download-artifact@v4
+      - name: Download exact uploaded artifact with bounded retries
         if: steps.source.outputs.ready == 'true'
-        with:
-          name: kufar-packed-production-backup
-          path: readback
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.backup.outputs.artifact-id }}
+        run: |
+          set -eu
+          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
+          mkdir -p readback
+          for delay in 2 5 10 20 30 30; do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > /tmp/packed-readback.zip && unzip -tq /tmp/packed-readback.zip; then
+              unzip -o /tmp/packed-readback.zip -d readback
+              test -s readback/acceptance.enc
+              cmp packed-acceptance/acceptance.enc readback/acceptance.enc
+              exit 0
+            fi
+            sleep "$delay"
+          done
+          exit 1
       - name: Verify downloaded production backup restoration
         if: steps.source.outputs.ready == 'true'
         run: python .github/scripts/verify_packed_production.py readback
@@ -53,7 +71,7 @@ jobs:
         run: |
           npm install --no-save playwright@1
           npx playwright install --with-deps chromium
-      - name: Verify actual browser reads all compressed members and renders dashboard
+      - name: Verify actual browser reads reconstructed JSON and renders dashboard
         if: steps.source.outputs.ready == 'true'
         run: |
           node <<'JS'
