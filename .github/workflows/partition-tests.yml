@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["collector/partition_storage.py","tests/test_partition_storage.py",".github/workflows/partition-tests.yml"]
+    paths: ["collector/partition_storage.py","tests/test_partition_storage.py","collector/packed_storage.py","tests/test_packed_storage.py",".github/workflows/partition-tests.yml"]
 permissions:
   contents: read
 jobs:
@@ -16,4 +16,6 @@ jobs:
         with:
           python-version: "3.12"
       - name: Run isolated partition tests without production access
-        run: python -m unittest discover -s tests -p test_partition_storage.py -v
+        run: |
+          python -m unittest discover -s tests -p test_partition_storage.py -v
+          python -m unittest discover -s tests -p test_packed_storage.py -v
