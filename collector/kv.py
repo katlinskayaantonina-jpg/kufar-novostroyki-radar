@@ -120,6 +120,10 @@ class KV:
                 if ttl_seconds:
                     raise RuntimeError("Expiration forbidden for primary datasets")
                 return ps.write(self,key,obj)
+        if key == "status":
+            import packed_storage as ps
+            if ps.enabled(self):
+                obj = {**obj, "partition_storage": ps.FORMAT}
         raw = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         gz = gzip.compress(raw, compresslevel=9)
         self.put_bytes(key, gz, ttl_seconds)
