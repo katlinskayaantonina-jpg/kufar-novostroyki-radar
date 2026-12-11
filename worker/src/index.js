@@ -66,7 +66,7 @@ export default {
     const key = month ? "cube-month:"+month[1] : url.pathname==="/d/months" ? "cube_month_manifest" : m && DATA_KEYS.has(m[1]) ? m[1] : null;
     if (key && request.method==="GET") {
       if(key==="catalog"||key==="fast"){
-        const packed=await packedResponse(env.DATA,key,request);
+        const packed=await packedResponse(env.DATA,key,request,url.searchParams.get('partition_preview')==='1');
         if(packed)return packed;
       }
       if(key==="cube"){
