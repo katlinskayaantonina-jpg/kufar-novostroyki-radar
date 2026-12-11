@@ -1,0 +1,55 @@
+name: Activate verified packed Kufar storage
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/activate-packed-storage.yml"]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: collector
+  cancel-in-progress: false
+jobs:
+  activate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      RADAR_KEY: ${{ secrets.RADAR_KEY }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - run: pip install -q requests cryptography
+      - name: Require collector and API regression tests
+        run: |
+          python -m unittest discover -s tests -v
+          node --test worker/tests/packed-api.test.mjs
+      - name: Verify the exact preview-capable dashboard deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          id=$(gh run list -R "$GITHUB_REPOSITORY" -w deploy.yml --commit 72ac38ba81a826240fc8e52f72fa4088c6cb1d4f -L 1 --json databaseId --jq '.[0].databaseId')
+          test -n "$id" && test "$id" != null
+          gh run watch "$id" -R "$GITHUB_REPOSITORY" --exit-status --interval 5
+      - name: Prepare exact encrypted source generation and measure account quota
+        run: python .github/scripts/activate_packed_storage.py prepare
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kufar-packed-activation-backup
+          path: partition-backup/activation.enc
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/download-artifact@v4
+        with:
+          name: kufar-packed-activation-backup
+          path: readback
+      - name: Restore independent backup, stage and verify actual KV packs, activate only when safe
+        run: python .github/scripts/activate_packed_storage.py activate
