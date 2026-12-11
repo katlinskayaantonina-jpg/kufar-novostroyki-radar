@@ -1,0 +1,52 @@
+name: Kufar real partition rehearsal
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/partition-rehearsal.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: collector
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests
+      - name: Reassemble all production datasets in isolated memory
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          python - <<'PY'
+          import sys,json
+          sys.path.insert(0,"collector")
+          from kv import KV
+          import cube_storage as cs
+          import partition_storage as ps
+          class Memory:
+              def __init__(self):self.data={}
+              def _get_bytes(self,k):return self.data.get(k)
+              def put_bytes(self,k,v):self.data[k]=v
+          kv=KV()
+          status=kv.get_json("status")
+          assert status["quality"]!="error"
+          gen=status["last_run"]
+          mem=Memory()
+          reports={}
+          for name in ps.NAMES:
+              value=kv.get_json(name)
+              assert value is not None
+              assert value.get({"state":"last_run","catalog":"generated","fast":"updated"}[name])==gen
+              m=ps.stage(mem,name,value)
+              assert ps.rebuild(m,mem._get_bytes)==value
+              reports[name]={"records":len(value["ads"]),"parts":len(m["parts"]),"largest_bytes":max(x["bytes"] for x in m["parts"].values()),"manifest_bytes":len(cs.encode(m)),"exact":True}
+          assert kv.get_json("status")==status
+          print(json.dumps({"generation":gen,"verified":True,"datasets":reports,"production_writes":0,"deleted_keys":0}))
+          PY
