@@ -65,7 +65,7 @@ class KV:
     def _url(self, key: str) -> str:
         return f"{API}/accounts/{self.account}/storage/kv/namespaces/{self.ns}/values/{requests.utils.quote(key, safe='')}"
 
-    def _get_bytes(self, key: str) -> bytes | None:
+    def _raw_get_bytes(self, key: str) -> bytes | None:
         r = self._req("GET", self._url(key))
         if r.status_code == 404:
             return None
@@ -73,7 +73,18 @@ class KV:
             raise RuntimeError(f"KV GET {key}: HTTP {r.status_code} {r.text[:200]}")
         return r.content
 
+    def _get_bytes(self, key: str) -> bytes | None:
+        if key in ("state", "catalog", "fast"):
+            import packed_storage as ps
+            if ps.enabled(self):
+                return ps.read_bytes(self, key)
+        return self._raw_get_bytes(key)
+
     def put_bytes(self, key: str, data: bytes, ttl_seconds: int | None = None) -> None:
+        if key in ("state", "catalog", "fast"):
+            import packed_storage as ps
+            if ps.enabled(self):
+                raise RuntimeError("Direct primary dataset write forbidden; use put_json")
         params = {"expiration_ttl": int(ttl_seconds)} if ttl_seconds else None
         r = self._req("PUT", self._url(key), data=data, params=params,
                       headers={"Content-Type": "application/octet-stream"})
@@ -103,6 +114,12 @@ class KV:
         return json.loads(raw.decode("utf-8"))
 
     def put_json(self, key: str, obj, ttl_seconds: int | None = None) -> int:
+        if key in ("state", "catalog", "fast"):
+            import packed_storage as ps
+            if ps.enabled(self):
+                if ttl_seconds:
+                    raise RuntimeError("Expiration forbidden for primary datasets")
+                return ps.write(self,key,obj)
         raw = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         gz = gzip.compress(raw, compresslevel=9)
         self.put_bytes(key, gz, ttl_seconds)
