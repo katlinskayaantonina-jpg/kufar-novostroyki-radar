@@ -4,6 +4,8 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"collector"))
 from kv import KV
 import cube_storage as cs
+import packed_storage as ps
+import datetime as dt
 
 LIMIT=25*1024*1024
 WARN=20*1024*1024
@@ -44,7 +46,37 @@ def main():
     reports={}
     for name,value in (("state",state),("catalog",cat),("fast",fast)):
         reports[name]={"current_bytes":len(raw[name]),"limit_bytes":LIMIT,"warning":len(raw[name])>=WARN,**partition(value)}
+    active=ps.enabled(kv)
+    if active:
+        for name in ps.NAMES:
+            m=ps.manifest(kv,name)
+            assert ps.read_bytes(kv,name)==raw[name]
+            physical=[x["bytes"] for x in m["packs"]]
+            reports[name].update({"packed_primary":True,"physical_packs":len(physical),
+                "largest_physical_bytes":max(physical),"logical_parts":sum(len(x["parts"]) for x in m["packs"]),
+                "max_physical_packs":ps.MAX_PACKS,"warning":len(physical)>=3})
+    # Account-wide metrics, not only the radar namespace. Never log credentials.
+    today=dt.datetime.now(dt.timezone.utc).date()
+    q="query($accountTag:string!,$start:Date,$end:Date){viewer{accounts(filter:{accountTag:$accountTag}){kvOperationsAdaptiveGroups(filter:{date_geq:$start,date_leq:$end},limit:10000){sum{requests} dimensions{date actionType}}}}}"
+    usage={"available":False}
+    try:
+        response=kv.s.post("https://api.cloudflare.com/client/v4/graphql",json={"query":q,"variables":{"accountTag":kv.account,"start":str(today-dt.timedelta(days=3)),"end":str(today)}},timeout=30)
+        data=response.json()
+        if response.ok and not data.get("errors"):
+            totals={}
+            for g in data["data"]["viewer"]["accounts"][0]["kvOperationsAdaptiveGroups"]:
+                if g["dimensions"]["actionType"]=="write":
+                    day=g["dimensions"]["date"]
+                    totals[day]=totals.get(day,0)+g["sum"]["requests"]
+            if totals:
+                peak=max(totals.values())
+                usage={"available":True,"daily_writes":totals,"peak":peak,"warning":peak>=800,"limit":1000}
+        else:usage["http_status"]=response.status_code
+    except Exception as e:usage["error_type"]=type(e).__name__
+    reports["kv_account_writes"]=usage
     reports["frozen_cube"]={"current_bytes":len(raw["cube"]),"warning":len(raw["cube"])>=WARN}
     reports["monthly_cube"]={"months":len(manifest["months"]),"largest_part_bytes":max(m["bytes"] for m in manifest["months"].values()),"total_bytes":sum(m["bytes"] for m in manifest["months"].values())}
-    print(json.dumps({"verified":True,"generation":manifest["generated"],"fast_generation":fast.get("updated"),"datasets":reports,"source_writes":0,"deleted_keys":0}))
+    print(json.dumps({"verified":True,"generation":manifest["generated"],"fast_generation":fast.get("updated"),"packed_primary":active,"datasets":reports,"source_writes":0,"deleted_keys":0}))
+    if active and (any(reports[n]["warning"] for n in ps.NAMES) or usage.get("warning")):
+        raise RuntimeError("Packed storage or account write quota approaching safety limit")
 if __name__=="__main__":main()
