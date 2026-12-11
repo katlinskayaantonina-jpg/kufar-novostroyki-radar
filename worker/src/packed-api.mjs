@@ -39,7 +39,7 @@ export async function packedResponse(data,name,request,preview=false){
   if(!status||status.quality==="error"||Number(m.generated)>Number(status.last_run)||
       (name==="catalog"&&Number(m.generated)!==Number(status.last_run)))return fail("Dataset generation not ready",409);
   const etag='"'+m.raw_sha256+'"';
-  const headers={"Content-Type":"application/json; charset=utf-8","Content-Encoding":"gzip",
+  const headers={"Content-Type":"application/json; charset=utf-8",
     "Cache-Control":"private, no-cache","X-Robots-Tag":"noindex","ETag":etag,
     "X-Radar-Generation":String(m.generated),"X-Radar-Storage":FORMAT};
   if((request.headers.get("If-None-Match")||"").split(",").some(t=>t.trim()==="*"||t.trim().replace(/^W\//,"")===etag))
@@ -51,16 +51,24 @@ export async function packedResponse(data,name,request,preview=false){
   }
   let first;
   try{first=await getPack(m.packs[0]);}catch{return fail("Missing or damaged pack");}
-  if(m.packs.length===1)return new Response(first,{headers,encodeBody:"manual"});
-  let next=0;
-  const stream=new ReadableStream({
-    async pull(controller){
-      try{
-        if(next>=m.packs.length){controller.close();return;}
-        controller.enqueue(next===0?first:await getPack(m.packs[next]));
-        next++;
-      }catch(e){controller.error(e);}
+  // Deliver one ordinary JSON stream. Browsers do not all decode concatenated
+  // gzip members consistently. Decompress each verified member separately.
+  async function* chunks(){
+    for(let i=0;i<m.packs.length;i++){
+      const pack=m.packs[i],bytes=i===0?first:await getPack(pack);
+      let offset=0;
+      for(const part of pack.parts){
+        const member=bytes.subarray(offset,offset+part.bytes);offset+=part.bytes;
+        const reader=new Blob([member]).stream().pipeThrough(new DecompressionStream("gzip")).getReader();
+        try{for(;;){const r=await reader.read();if(r.done)break;yield r.value;}}
+        finally{reader.releaseLock();}
+      }
     }
+  }
+  const iterator=chunks();
+  const stream=new ReadableStream({
+    async pull(controller){try{const next=await iterator.next();if(next.done)controller.close();else controller.enqueue(next.value);}catch(e){controller.error(e);}},
+    async cancel(){await iterator.return();}
   });
-  return new Response(stream,{headers,encodeBody:"manual"});
+  return new Response(stream,{headers});
 }
