@@ -1,0 +1,105 @@
+name: Kufar packed production acceptance
+on:
+  workflow_run:
+    workflows: ["collect"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: packed-production-acceptance
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      RADAR_KEY: ${{ secrets.RADAR_KEY }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests cryptography
+      - name: Verify committed production data and historical identities
+        id: source
+        run: python .github/scripts/verify_packed_production.py
+      - uses: actions/upload-artifact@v4
+        if: steps.source.outputs.ready == 'true'
+        with:
+          name: kufar-packed-production-backup
+          path: packed-acceptance/acceptance.enc
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/download-artifact@v4
+        if: steps.source.outputs.ready == 'true'
+        with:
+          name: kufar-packed-production-backup
+          path: readback
+      - name: Verify downloaded production backup restoration
+        if: steps.source.outputs.ready == 'true'
+        run: python .github/scripts/verify_packed_production.py readback
+      - uses: actions/setup-node@v6
+        if: steps.source.outputs.ready == 'true'
+        with:
+          node-version: "22"
+      - name: Install Chromium for actual dashboard test
+        if: steps.source.outputs.ready == 'true'
+        run: |
+          npm install --no-save playwright@1
+          npx playwright install --with-deps chromium
+      - name: Verify actual browser reads all compressed members and renders dashboard
+        if: steps.source.outputs.ready == 'true'
+        run: |
+          node <<'JS'
+          const {chromium}=require('playwright');
+          const assert=require('node:assert/strict');
+          const report=require('./packed-report.json');
+          const host='radar.katlinskaya-antonina.workers.dev',key=process.env.RADAR_KEY;
+          console.log('::add-mask::'+encodeURIComponent(key));
+          (async()=>{
+            const b=await chromium.launch();
+            try{
+              const p=await b.newPage({viewport:{width:1440,height:1000}});
+              const errors=[];
+              p.on('pageerror',()=>errors.push(true));
+              await p.route('**/*',r=>new URL(r.request().url()).hostname!==host||r.request().resourceType()==='image'?r.abort():r.continue());
+              await p.goto('https://'+host+'/?k='+encodeURIComponent(key),{waitUntil:'domcontentloaded'});
+              await p.waitForFunction(()=>CAT?.ads&&CUBE?.days&&document.querySelector('[data-period="all"]'),{},{timeout:120000});
+              assert.equal(await p.evaluate(()=>CAT.generated),report.generation);
+              const results=await p.evaluate(async()=>{
+                const result={};
+                for(const n of ['catalog','fast']){
+                  const r=await fetch('/d/'+n+'?k='+encodeURIComponent(new URLSearchParams(location.search).get('k')),{cache:'no-store'});
+                  if(!r.ok)throw Error('Packed read failed');
+                  const raw=await r.arrayBuffer();
+                  const sha=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw)),x=>x.toString(16).padStart(2,'0')).join('');
+                  const obj=JSON.parse(new TextDecoder().decode(raw));
+                  result[n]={format:r.headers.get('x-radar-storage'),sha,records:Object.keys(obj.ads).length,generation:Number(r.headers.get('x-radar-generation'))};
+                }
+                return result;
+              });
+              for(const n of ['catalog','fast']){
+                assert.equal(results[n].format,'packed16-v2');
+                assert.equal(results[n].sha,report.datasets[n].raw_sha256);
+                assert.equal(results[n].records,report.datasets[n].records);
+                assert.equal(results[n].generation,report.generation);
+              }
+              await p.locator('[data-tab="fast"]').first().click();
+              await p.waitForFunction(()=>FAST_READY&&!FAST_ERROR,{},{timeout:120000});
+              assert.equal(errors.length,0);
+              for(const n of ['catalog','fast'])assert.equal((await p.request.get('https://'+host+'/d/'+n)).status(),404);
+              console.log(JSON.stringify({verified:true,browser_exact:results,fast_tab:true,public_access_blocked:true,page_errors:0}));
+            }finally{await b.close();}
+          })().catch(()=>{console.error('Packed browser acceptance failed; protected details suppressed');process.exitCode=1;});
+          JS
+      - name: Disable one-time acceptance trigger after all verification succeeds
+        if: steps.source.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow disable partition-postcheck.yml -R "$GITHUB_REPOSITORY"
