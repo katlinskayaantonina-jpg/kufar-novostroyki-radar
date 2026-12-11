@@ -47,7 +47,7 @@ jobs:
           console.log('4 snapshot fallback scenarios passed');
           JS
       - name: listing status and refresh regression tests
-        run: node --test worker/tests/listing-status.test.mjs worker/tests/monthly-api.test.mjs worker/tests/cube-api.test.mjs
+        run: node --test worker/tests/listing-status.test.mjs worker/tests/monthly-api.test.mjs worker/tests/cube-api.test.mjs worker/tests/packed-api.test.mjs
       - name: prepare
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
