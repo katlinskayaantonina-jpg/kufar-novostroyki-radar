@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {gzipSync,gunzipSync} from "node:zlib";
+import {gzipSync} from "node:zlib";
 import {createHash} from "node:crypto";
 import {packedResponse} from "../src/packed-api.mjs";
 const sha=x=>createHash("sha256").update(x).digest("hex");
@@ -27,12 +27,12 @@ function fixture(packCount=1){
 test("single pack: exact reconstructed JSON",async()=>{
   const f=fixture(),r=await packedResponse(f.data,"catalog",req);
   assert.equal(r.status,200);
-  assert.equal(r.headers.get("content-encoding"),"gzip");
-  assert.deepEqual(JSON.parse(gunzipSync(Buffer.from(await r.arrayBuffer()))),f.value);
+  assert.equal(r.headers.get("content-encoding"),null);
+  assert.deepEqual(await r.json(),f.value);
 });
 test("multiple packs: exact streamed JSON",async()=>{
   const f=fixture(2),r=await packedResponse(f.data,"catalog",req);
-  assert.deepEqual(JSON.parse(gunzipSync(Buffer.from(await r.arrayBuffer()))),f.value);
+  assert.deepEqual(await r.json(),f.value);
 });
 test("stale generation fails closed",async()=>{
   const f=fixture();f.put("status",{last_run:124,quality:"full"});
