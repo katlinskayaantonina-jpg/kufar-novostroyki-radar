@@ -107,7 +107,9 @@ def stage(kv,name,value,prior=None):
         packs.append({"key":k,"bytes":len(data),"sha256":cs.digest(data),"parts":[{"bytes":len(p),"sha256":cs.digest(p)} for p in group]})
     m={"format":FORMAT,"name":name,"slot":slot,"generated":gen,"records":len(value["ads"]),"raw_bytes":len(raw),"raw_sha256":cs.digest(raw),"packs":packs}
     restored=read_bytes(kv,name,m)
-    if gzip.decompress(restored)!=raw or cs.decode(restored)!=value:
+    # Compare exact serialized bytes, not Python-only representations (e.g. polygon tuples).
+    # The legacy JSON writer also normalizes tuples and numeric dictionary keys.
+    if gzip.decompress(restored)!=raw:
         raise RuntimeError("Reconstruction differs from source")
     return m
 
