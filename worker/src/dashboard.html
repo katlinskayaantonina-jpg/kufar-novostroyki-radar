@@ -156,7 +156,7 @@ select{border:1px solid var(--line);background:var(--surface);border-radius:8px;
 
 .pgrid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .pgrid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
-.promo-more{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+.pill2.ribbon{background:#d52c42;color:white}.promo-more{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
 .promo-more-toggle{display:flex;width:100%;align-items:center;justify-content:center;gap:8px;cursor:pointer;background:var(--surface-2);color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:9px 12px;font:inherit;font-weight:600}
 .promo-more-toggle:hover{background:var(--accent-soft)}
 .promo-more-toggle .chevron{display:inline-block;font-size:16px;line-height:1;transition:transform .15s}
@@ -755,7 +755,7 @@ function adRows(A, onlyWithActivity){
     const a = ads[id]; if(!a || !adOk(id,a)) continue;
     const x = A.per.get(id) || {dv:0,dp:0,ev:[]};
     const raises = x.ev.filter(e => e[2]==="raise").length;
-    let promoDays = 0; for(const d of days){ const D = CUBE.days[d]; if(D && D.pr && D.pr[id]) promoDays++; }
+    let promoDays = 0; for(const d of days){ const D = CUBE.days[d]; if(D && ((D.pr||{})[id] || ribbonOnDay(id,d))) promoDays++; }
     const promoEv = x.ev.some(e => e[2].startsWith("promo_") && e[4]);
     const placed = a.lt0 || a.lt || a.fs;
     rows.push({id, a, dv:x.dv, dp:x.dp, conv: x.dv ? x.dp/x.dv : 0, raises, promoDays, promo: promoDays>0 || promoEv,
@@ -784,7 +784,7 @@ function promoBadges(a,id){
   let s="";
   const x=id?promoVisual(String(id),a,CAT.generated):null;
   if(x)s+=pBadge(x);
-  if(a.rb)s+=`<span class="badge on">ленточка</span>`;
+  s+=ribbonBadge(a.rb);
   return s;
 }
 function adStatusKey(a){
@@ -809,7 +809,7 @@ function adCard(r, mode, opts){
   const ownBoriskina = (r.emp||"").trim() === "Елена Борискина";
   let dates = `Размещено ${dtLocal(r.placed)}`;
   if(r.lastRaise) dates += ` · поднято ${dtLocal(r.lastRaise)}`;
-  if(mode === "promo" && (a.fv||a.fh)) dates = `Реклама с ${dtLocal(Math.min(a.fv||Infinity, a.fh||Infinity))} · ` + (r.lastRaise ? `поднято ${dtLocal(r.lastRaise)}` : `размещено ${dtLocal(r.placed)}`);
+  if(mode === "promo" && (a.fv||a.fh)) dates = `Первое наблюдение рекламы ${dtLocal(Math.min(a.fv||Infinity, a.fh||Infinity))} · ` + (r.lastRaise ? `поднято ${dtLocal(r.lastRaise)}` : `размещено ${dtLocal(r.placed)}`);
   if(adStatusKey(a)==="removed") dates += ` · <b>снято ${dtLocal(a.gone_at||a.ls)}</b>`;
   if(adStatusKey(a)==="checking") dates += ` · последний раз найдено ${dtLocal(a.ls)}`;
   return `<div class="acard ${ownBoriskina ? "own-boriskina" : ""}${adStatusKey(a)==="removed" ? " acard-removed" : ""}" data-ad="${r.id}" tabindex="0">
@@ -1016,7 +1016,7 @@ function viewTop(A, mode){
   }
   const promo = all.filter(r => r.raises || r.promo);
   const total = promo.slice().sort(byTotal);
-  return topSection("В продвижении в периоде · прирост за период", "С VIP, выделением или поднятием в выбранном периоде. Сортировка по приросту открытий номера и просмотров за период («+»). Дата на карточке — начало рекламы и последнее поднятие.", promo, "promo", {id:"pro-gain", card:{plus:true}, labels:{dp:"ТОП-30 по приросту открытий номера за период", dv:"ТОП-30 по приросту просмотров за период"}})
+  return topSection("В продвижении в периоде · прирост за период", "С VIP, выделением, ленточкой или поднятием в выбранном периоде. Сортировка по приросту открытий номера и просмотров за период («+»). Дата на карточке — первое наблюдение рекламы, не начало текущего цикла, и последнее поднятие.", promo, "promo", {id:"pro-gain", card:{plus:true}, labels:{dp:"ТОП-30 по приросту открытий номера за период", dv:"ТОП-30 по приросту просмотров за период"}})
        + topSection("В продвижении в периоде · суммарный топ", "Те же объявления, но по общему числу открытий номера с момента размещения (счётчики Kufar), с приростом за период. Общий результат нельзя целиком считать итогом рекламы: часть открытий могла быть до неё.", total, "promo", {id:"pro-total", total:true, card:{plus:true, total:true}, labels:{dp:"ТОП-30 по общему числу открытий номера", dv:"ТОП-30 по общему числу просмотров"}});
 }
 
@@ -1038,20 +1038,22 @@ function promoMainAgents(cfg){ if(S.companies===null)return cfg.main_agents.filt
 function pOrder(a,b){ const M = pcfg().main_agents, A = M.indexOf(a), B = M.indexOf(b); if(A>=0||B>=0){ if(A<0) return 1; if(B<0) return -1; return A-B; } return a.localeCompare(b,"ru"); }
 function promoData(days){
   const ex = new Set(pcfg().excluded_agents), daySet = new Set(days);
-  const promoDaily = [], effectDaily = [];
+  const promoDaily = [], effectDaily = [], ribbonDaily = [];
+  const ribbonIds=new Set([...Object.keys(vipEventIndex()).filter(id=>vipEventIndex()[id].some(e=>e[2]==="promo_rb")),...Object.keys(CAT.ads).filter(id=>CAT.ads[id].rb)]);
   for(const d of days){
     const D = CUBE.days[d]; if(!D) continue;
     for(const [id,code] of Object.entries(D.pr||{})){ if(!promoCompanyOk(id))continue; const ag = pAgent(id); if(!ag || ex.has(ag)) continue; promoDaily.push({ad_id:id, day:d, promo_status: historicalPromoStatus(id,d,code), agent:ag}); }
+    for(const id of ribbonIds){if(!ribbonOnDay(id,d)||!promoCompanyOk(id))continue;const ag=pAgent(id);if(!ag||ex.has(ag))continue;ribbonDaily.push({ad_id:id,day:d,agent:ag});if(!(D.pr||{})[id])promoDaily.push({ad_id:id,day:d,promo_status:"ribbon",agent:ag});}
     for(const [id,by] of Object.entries(D.pe||{})){ if(!promoCompanyOk(id))continue; const ag = pAgent(id); if(!ag || ex.has(ag)) continue;
       for(const [k,[v,p]] of Object.entries(by)) effectDaily.push({ad_id:id, day:d, promo_status: historicalPromoStatus(id,d,k), agent:ag, views:v, phoneviews:p}); }
   }
-  return {promoDaily, effectDaily, daySet};
+  return {promoDaily, effectDaily, ribbonDaily, daySet};
 }
-// моменты включения рекламы: каждое включение после выключения дольше 3 часов — новая покупка
+// Каждое явно наблюдавшееся выключение и повторное включение — отдельный цикл.
 function onStarts(L){
   const out = []; let st = false, lastOff = null;
   for(const [t,on] of (L||[])){
-    if(on && !st){ if(!(lastOff != null && t - lastOff < 3*3600 && out.length)) out.push(t); st = true; }
+    if(on && !st){ out.push(t); st = true; }
     else if(!on && st){ st = false; lastOff = t; }
   }
   return out;
@@ -1065,12 +1067,10 @@ function pPackages(){
   const ex = new Set(pcfg().excluded_agents), pr = pcfg().prices, idx = promoOnIndex(), out = [];
   for(const [id,a] of Object.entries(CAT.ads)){
     if(!(a.fv || a.fh)) continue; const ag = pAgent(id); if(!ag || ex.has(ag)) continue;
-    const vip = onStarts(idx[id+"|promo_pp"]), hl = onStarts(idx[id+"|promo_hl"]);
+    const intervals=vipIntervalsFor(id), hl=onStarts(idx[id+"|promo_hl"]);
     const mine = [];
     const add = (pkg, ts, before) => mine.push({ad_id:id, agent:ag, package:pkg, purchase_ts:ts, purchase_day:dayOfTs(ts), price:pkg.endsWith("_unknown") ? null : (+pr[pkg]||0), before});
-    // Если VIP уже был включён при первом попадании в обход, фиксируем только факт VIP.
-    if(a.fv && !vip.some(t => Math.abs(t - a.fv) < 3*3600) && (!vip.length || a.fv < vip[0])) add("vip_unknown", a.fv, !!a.pb4);
-    for(const t of vip) add(x13Windows(id).some(x=>Math.abs(x.start-t)<=1800)?"x13_unknown":"vip_unknown", t, false);
+    for(const v of intervals)add(crownIsVip(v,id)?"vip_unknown":"x13_unknown",v.start,!!a.pb4&&v.start===a.fv);
     // Продолжительность наблюдения не идентифицирует оплаченный продукт; VIP не оценивать в рублях.
     const vipTs = mine.filter(x => x.package==="vip_unknown" || x.package==="x13_unknown").map(x => x.purchase_ts);
     const nearVip = t => vipTs.some(v => Math.abs(t - v) < 2*3600);
@@ -1088,7 +1088,7 @@ function pPackages(){
 }
 function pAggregate(P, status){
   const m = new Map(), get = a => { if(!m.has(a)) m.set(a,{agent:a, adDays:0, views:0, phones:0}); return m.get(a); };
-  for(const x of P.promoDaily) if(!status || x.promo_status===status) get(x.agent).adDays++;
+  for(const x of P.promoDaily) if(status ? x.promo_status===status : x.promo_status!=="ribbon") get(x.agent).adDays++;
   for(const x of P.effectDaily) if(!status || x.promo_status===status){ const r = get(x.agent); r.views += x.views; r.phones += x.phoneviews; }
   return [...m.values()].map(r => ({...r, viewsDay: r.adDays ? r.views/r.adDays : 0, phonesDay: r.adDays ? r.phones/r.adDays : 0}));
 }
@@ -1121,48 +1121,78 @@ function verifiedSeparateAt(id,now){
   return h>=1&&h<=7?k:null;
 }
 let VIP_EVENT_INDEX = null, X13_WINDOWS = null;
-function promoPhase(pp,hl,now,vipStart,xStart,bump,highlightStart,verified) {
-  const v=verified?calendarPromoDay(verified.vipDay,now):vipObservedDay(vipStart,now);
-  const h=verified?calendarPromoDay(verified.highlightDay,now):vipObservedDay(highlightStart,now);
-  const inferred=[vipStart,highlightStart].filter(t=>Number.isFinite(t)&&t>0&&t<=now);
-  const d=vipObservedDay(xStart??(pp&&hl&&inferred.length?Math.max(...inferred):undefined),now);
-  const xDay=d>=1&&d<=7?d:null;
-  if(pp&&hl){
-    if(!verified&&!(v>=4)&&!(d>=4))return {status:"x13",variant:"x13",day_num:xDay};
-    return {status:"vip_highlight",variant:"vip_highlight",day_num:v,highlight_day:h,verified:!!verified};
+// Confirmed explicit off/on is a new cycle, even if the gap is short.
+// A short disappearance with a matching return is not an explicit service switch.
+function promotionEventsWithoutShortAbsence(events){
+  const ev=events||[], skip=new Set();
+  for(let i=0;i<ev.length;i++){
+    if(ev[i][2]!=="gone")continue;
+    const j=ev.findIndex((e,k)=>k>i&&(e[2]==="back"||e[2]==="gone"));
+    if(j>=0&&ev[j][2]==="back"&&ev[j][0]-ev[i][0]<=3*3600){skip.add(i);skip.add(j);}
   }
-  if(hl)return xStart!=null&&xDay&&!verified?{status:"x13",variant:"x13tail",day_num:xDay}:{status:"highlight",variant:"highlight",day_num:h,verified:!!verified};
-  if(pp)return {status:"vip",variant:v>=15&&v<=30?"vip30":"plain",day_num:v};
-  if(bump)return {status:"bump",variant:"bump",day_num:null};
-  return null;
+  return ev.filter((_,i)=>!skip.has(i));
 }
 function currentOnSince(events,kind,now){
   let start=null;
-  for(const e of events||[]){
+  for(const e of promotionEventsWithoutShortAbsence(events)){
     if(e[0]>now)break;
     if(e[2]==="gone")start=null;
     if(e[2]===kind)start=Number(e[4])===1?(start??e[0]):null;
   }
   return start;
 }
-function x13WindowsFrom(events){
-  const ev=events||[], out=[];
-  for(let i=0;i<ev.length;i++){
-    const c=ev[i];
-    if(c[2]!=="promo_hl"||Number(c[4])!==1)continue;
-    const v=ev.find(e=>e[2]==="promo_pp"&&Number(e[4])===1&&Math.abs(e[0]-c[0])<=1800);
-    if(!v)continue;
-    const start=Math.min(c[0],v[0]), both=Math.max(c[0],v[0]);
-    if(ev.some(e=>e[0]>start&&e[0]<=both&&(e[2]==="gone"||(["promo_pp","promo_hl"].includes(e[2])&&!Number(e[4])))))continue;
-    const stop=ev.slice(i+1).find(e=>e[2]==="gone"||(e[2]==="promo_hl"&&!Number(e[4])));
-    const end=Math.min(start+7*86400,stop?.[0]??Infinity);
-    if(end>both)out.push({start,both,end});
+function promoPhase(pp,hl,now,vipStart,xStart,bump,highlightStart,verified) {
+  const v=verified?.vipDay?calendarPromoDay(verified.vipDay,now):vipObservedDay(vipStart,now);
+  const h=verified?.highlightDay&&hl?calendarPromoDay(verified.highlightDay,now):vipObservedDay(highlightStart,now);
+  const d=vipObservedDay(xStart,now);
+  if(pp){
+    if(!verified?.vipDay&&!(v>=4))return {status:"x13",variant:"x13",day_num:v,highlight_day:hl?h:null,highlight_active:hl};
+    if(hl)return {status:"vip_highlight",variant:"vip_highlight",day_num:v,highlight_day:h,verified:!!(verified?.vipDay&&verified?.highlightDay)};
+    return {status:"vip",variant:"plain",day_num:v,verified:!!verified?.vipDay};
   }
-  return out;
+  if(hl)return !verified?.highlightDay&&d>=1&&d<=7?{status:"x13",variant:"x13tail",day_num:d,highlight_day:h}:{status:"highlight",variant:"highlight",day_num:h,verified:!!verified?.highlightDay};
+  if(bump)return {status:"bump",variant:"bump",day_num:null};
+  return null;
+}
+// Every newly observed crown is a provisional X13, regardless of highlight.
+function crownIntervals(events,now){
+  const result=[];let start=null;
+  for(const e of promotionEventsWithoutShortAbsence(events)){
+    if(e[0]>now)break;
+    if(e[2]==="promo_pp"&&Number(e[4])===1){if(start===null)start=e[0];}
+    else if(start!==null&&(e[2]==="gone"||e[2]==="promo_pp"&&!Number(e[4]))){
+      result.push({start,end:e[0],open:false,uncertain:e[2]==="gone"});start=null;
+    }
+  }
+  if(start!==null)result.push({start,end:Math.max(start,now),open:true,uncertain:false});
+  return result;
+}
+function knownVipStart(id,start){
+  const k=VERIFIED_SEPARATE_PROMO[id];
+  return !!k&&dayOfTs(start)===k.vipDay;
+}
+function crownIsVip(v,id){
+  // Off observation is an upper bound, not a positive observation.
+  // Allow one scheduled half-hour slot for a finished three-day episode.
+  return knownVipStart(id,v.start)||(v.open?v.end-v.start>=3*86400:v.end-v.start>3*86400+1800);
+}
+function x13WindowsFrom(events,now=CAT?.generated??Infinity,id=""){
+  const limit=Number.isFinite(now)?now:Math.max(0,...(events||[]).map(e=>e[0]));
+  const ev=promotionEventsWithoutShortAbsence(events);
+  const crowns=crownIntervals(ev,limit);
+  return crowns.filter(v=>!crownIsVip(v,id)).map((v)=>{
+    const next=crowns.find(n=>n.start>v.start);
+    const stop=ev.find(e=>e[0]>=v.end&&(e[2]==="gone"||e[2]==="promo_hl"&&!Number(e[4])));
+    const end=Math.min(v.start+7*86400,next?.start??Infinity,stop?.[0]??Infinity);
+    // Tail requires colour that was already active when the crown turned off.
+    // A later independent highlight activation is not the tail of an old X13.
+    const tailStart=!v.open&&!v.uncertain&&currentOnSince(ev,"promo_hl",v.end)!==null&&end>v.end?v.end:null;
+    return {start:v.start,both:v.start,end,vipStart:v.start,vipEnd:v.open?null:v.end,tailStart};
+  });
 }
 function x13Windows(id){
   if(X13_WINDOWS===null)X13_WINDOWS={};
-  if(!Object.prototype.hasOwnProperty.call(X13_WINDOWS,id))X13_WINDOWS[id]=x13WindowsFrom(vipEventIndex()[id]||[]);
+  if(!Object.prototype.hasOwnProperty.call(X13_WINDOWS,id))X13_WINDOWS[id]=x13WindowsFrom(observedPromoEvents(id),CAT.generated,id);
   return X13_WINDOWS[id];
 }
 // The first discovery of an already promoted ad has no promo_on event.
@@ -1177,65 +1207,57 @@ function observedPromoEvents(id){
   }
   return ev.sort((a,b)=>a[0]-b[0] || Number(b[4]===1)-Number(a[4]===1));
 }
-function observedX13Windows(events){
-  const out=[];let v=null,h=null,w=null;
-  function close(t){if(w){w.end=Math.min(w.end,t);w=null;}}
-  for(const e of events){
-    const [t,,kind,,value]=e;
-    if(kind==="gone"){close(t);v=h=null;continue;}
-    if(kind==="promo_pp"){
-      if(Number(value)===1){
-        if(v===null){close(t);v=t;}
-      }else if(v!==null){if(w)w.vipEnd=t;v=null;}
-    }
-    if(kind==="promo_hl"){
-      if(Number(value)===1){if(h===null)h=t;}
-      else {close(t);h=null;}
-    }
-    if(v!==null&&h!==null&&!w){
-      const start=Math.max(v,h);
-      w={start,both:start,end:start+7*86400,vipStart:v,vipEnd:null};
-      out.push(w);
-    }
-  }
-  return out;
-}
-function displayX13At(events,now,pp){
-  return observedX13Windows(events).filter(w=>w.both<=now&&now<w.end&&
-    (pp||w.vipEnd!==null&&w.vipEnd-w.vipStart<=3*86400+1800)).at(-1);
+function observedX13Windows(events,now=CAT.generated,id=""){return x13WindowsFrom(events,now,id);}
+function displayX13At(events,now,pp,id=""){
+  return observedX13Windows(events,now,id).filter(w=>w.start<=now&&now<w.end&&(pp||w.tailStart!==null&&w.tailStart<=now)).at(-1);
 }
 function historicalPromoStatus(id,day,code){
   const from=Date.parse(day+"T00:00:00+03:00")/1000,to=from+86400;
-  const vip=Number(code)===2||Number(code)===3, known=verifiedSeparateAt(id,from);
-  if(known)return vip?"vip_highlight":"highlight";
-  const ev=observedPromoEvents(id), ws=observedX13Windows(ev);
+  const vip=Number(code)===2||Number(code)===3;
+  const ev=observedPromoEvents(id);
   if(vip){
-    const w=ws.filter(w=>w.both<to&&w.end>from&&(w.vipEnd??Infinity)>from).at(-1);
-    if(w){
-      // Daily counters have no exact timestamp; use the phase at the last known
-      // overlap during the day, without projecting later days backwards.
-      const t=Math.min(to-1,w.end-1,w.vipEnd??Infinity,CAT.generated);
-      return t>=w.vipStart+3*86400 && (w.vipEnd===null||w.vipEnd-w.vipStart>3*86400+1800)?"vip_highlight":"x13";
-    }
+    const v=vipIntervalsFor(id).filter(x=>x.start<to&&(x.open?x.end>=from:x.end>from)).at(-1);
+    if(v&&!crownIsVip(v,id))return "x13";
     const overlap=currentOnSince(ev,"promo_hl",from)!==null||ev.some(e=>e[0]>=from&&e[0]<to&&e[2]==="promo_hl"&&Number(e[4])===1);
-    if(overlap){
-      const t=Math.min(to-1,CAT.generated),v=currentOnSince(ev,"promo_pp",t);
-      return vipObservedDay(v,t)>=4?"vip_highlight":"x13";
-    }
-    return "vip";
+    return overlap?"vip_highlight":"vip";
   }
-  if(ws.some(w=>w.both<to&&w.end>from&&w.vipEnd!==null&&w.vipEnd<to&&w.vipEnd-w.vipStart<=3*86400+1800))return "x13";
+  if(x13Windows(id).some(w=>w.tailStart!==null&&w.tailStart<to&&w.end>from))return "x13";
   return "highlight";
 }
 function promoVisual(id,a,now){
   const ev=observedPromoEvents(id);
-  const x=displayX13At(ev,now,!!a.pp);
+  const x=displayX13At(ev,now,!!a.pp,id);
   const v=currentOnSince(ev,"promo_pp",now);
   const day=dayOfTs(now), D=CUBE.days[day]||{};
-  const raised=!!a.act&&!a.pp&&!a.hl&&!(D.pr||{})[id]&&ev.some(e=>e[2]==="raise"&&e[0]<=now&&dayOfTs(e[0])===day);
-  const known=verifiedSeparateAt(id,now);
+  const raised=!!a.act&&!a.pp&&!a.hl&&!a.rb&&!(D.pr||{})[id]&&ev.some(e=>e[2]==="raise"&&e[0]<=now&&dayOfTs(e[0])===day);
   const h=currentOnSince(ev,"promo_hl",now);
-  return promoPhase(!!a.pp,!!a.hl,now,v??undefined,x?.start,raised,h??undefined,known);
+  const k=VERIFIED_SEPARATE_PROMO[id];
+  const known=k?{vipDay:v!==null&&knownVipStart(id,v)?k.vipDay:null,highlightDay:h!==null&&dayOfTs(h)===k.highlightDay&&verifiedSeparateAt(id,now)?k.highlightDay:null}:null;
+  const phase=promoPhase(!!a.pp,!!a.hl,now,v??undefined,x?.start,raised,h??undefined,known);
+  return phase||(a.rb?{status:"ribbon",variant:"ribbon",day_num:null}:null);
+}
+function ribbonLabel(value){
+  if(!value)return "";
+  const t=String(value);
+  return t.includes("ribbons_promo")?"Акция":t.includes("ribbons_discount")?"Скидка":"Ленточка";
+}
+function ribbonBadge(value){
+  const label=ribbonLabel(value);
+  return label?'<span class="pill2 ribbon" title="Отдельный наблюдаемый признак продвижения">'+esc(label)+'</span>':"";
+}
+function ribbonOnDay(id,d){
+  const start=Date.parse(d+"T00:00:00+03:00")/1000,end=start+86400,a=CAT.ads[id];
+  if(d===dayOfTs(CAT.generated)&&a?.rb&&a.act&&a.ls>=CAT.generated-600)return true;
+  const events=vipEventIndex()[id]||[];
+  if(!events.some(e=>e[2]==="promo_rb"))return false;
+  let active=false;
+  for(const e of promotionEventsWithoutShortAbsence(events)){
+    if(e[0]>=end)break;
+    if(e[2]!=="promo_rb"&&e[2]!=="gone")continue;
+    if(e[0]>=start&&(active||e[2]==="promo_rb"&&e[4]))return true;
+    active=e[2]==="promo_rb"&&!!e[4];
+  }
+  return active;
 }
 function promoSummary(rows){
   const n=kind=>rows.filter(x=>x.status===kind).length;
@@ -1259,42 +1281,30 @@ function vipEventIndex(){
   if(VIP_EVENT_INDEX!==null)return VIP_EVENT_INDEX;
   const out={};
   for(const d of Object.keys(CUBE.days).sort())for(const e of CUBE.days[d].ev||[]){
-    if(!["promo_pp","promo_hl","raise","gone"].includes(e[2]))continue;
+    if(!["promo_pp","promo_hl","promo_rb","raise","gone","back"].includes(e[2]))continue;
     (out[e[1]]??=[]).push(e);
   }
   for(const a of Object.values(out))a.sort((x,y)=>x[0]-y[0]);
   return VIP_EVENT_INDEX=out;
 }
 function vipIntervalsFor(id){
-  const result=[]; let start=null;
-  for(const e of vipEventIndex()[id]||[]){
-    if(e[2]==="promo_pp"&&Number(e[4])===1){if(start===null)start=e[0];}
-    else if(start!==null&&(e[2]==="gone"||e[2]==="promo_pp"&&!Number(e[4]))){
-      result.push({start,end:e[0],open:false,uncertain:e[2]==="gone"});start=null;
-    }
-  }
-  if(start!==null){
-    const a=CAT.ads[id];
-    result.push({start,end:Math.max(start,Math.min(CAT.generated,a?.ls||CAT.generated)),open:!!(a?.act&&a?.pp),uncertain:!(a?.act&&a?.pp)});
-  }
-  return result;
+  const a=CAT.ads[id];
+  return crownIntervals(observedPromoEvents(id),Math.min(CAT.generated,a?.ls||CAT.generated)).map(v=>v.open&&!(a?.act&&a?.pp)?{...v,open:false,uncertain:true}:v);
 }
 function vipEpisodeEvidence(id,start){
-  const L=promoOnIndex()[id+"|promo_hl"]||[];
-  if(x13Windows(id).some(w=>Math.abs(w.start-start)<=1800))return "X13?";
-  const before=L.filter(([ts])=>ts<=start).at(-1);
-  return before?(before[1]?"X13 (предп.)":"VIP без подсветки"):"VIP · подсветка в начале неизвестна";
+  const v=vipIntervalsFor(id).find(x=>x.start===start);
+  return v&&crownIsVip(v,id)?"VIP":"X13?";
 }
 function vipEpisodes(days){
   const daySet=new Set(days),ex=new Set(pcfg().excluded_agents),out=[];
-  for(const id of Object.keys(vipEventIndex())){
+  for(const id of new Set([...Object.keys(vipEventIndex()),...Object.keys(CAT.ads).filter(id=>CAT.ads[id].fv)])){
     if(!promoCompanyOk(id))continue;
     const agent=pAgent(id);if(!agent||ex.has(agent))continue;
     for(const v of vipIntervalsFor(id)){
       if(!daySet.has(dayOfTs(v.start)))continue;
       const raises=(vipEventIndex()[id]||[]).filter(e=>e[2]==="raise"&&e[0]>=v.start&&e[0]<=v.start+7*86400).length;
       const evidence=vipEpisodeEvidence(id,v.start);
-      out.push({...v,id,agent,evidence:evidence==="VIP без подсветки"?completedVipLabel(v):evidence,raises});
+      out.push({...v,id,agent,evidence,raises});
     }
   }
   return out.sort((a,b)=>b.start-a.start);
@@ -1302,7 +1312,7 @@ function vipEpisodes(days){
 function vipEpisodePanel(days){
   const rows=vipEpisodes(days);
   const x13=rows.filter(x=>x.evidence==="X13?").length;
-  return '<div class="panel sec"><h2>Наблюдаемые включения VIP · '+fmt(rows.length)+'</h2><p class="note">X13? — корона и подсветка включились в пределах 30 минут. VIP с числом и вопросом — оценка завершённого периода. Таких эпизодов: '+fmt(x13)+'. Это гипотеза, не подтверждённая покупка. Длительность — между наблюдениями, не срок оплаченной услуги. Поднятия — события за первые 7 суток, если история уже накоплена.</p><div class="tbl-wrap"><table><thead><tr><th>Агент</th><th>Объявление</th><th>Признаки</th><th>Первое включение</th><th>Конец / последнее наблюдение</th><th class="num">Суток</th><th class="num">Поднятия</th></tr></thead><tbody>'+
+  return '<div class="panel sec"><h2>Наблюдаемые включения VIP · '+fmt(rows.length)+'</h2><p class="note">X13? — гипотеза с первого появления короны. Непрерывная корона на четвёртые сутки переклассифицирует весь цикл в VIP; подтверждённое выключение начинает новый цикл. Таких эпизодов: '+fmt(x13)+'. Это гипотеза, не подтверждённая покупка. Длительность — между наблюдениями, не срок оплаченной услуги. Поднятия — события за первые 7 суток, если история уже накоплена.</p><div class="tbl-wrap"><table><thead><tr><th>Агент</th><th>Объявление</th><th>Признаки</th><th>Первое включение</th><th>Конец / последнее наблюдение</th><th class="num">Суток</th><th class="num">Поднятия</th></tr></thead><tbody>'+
     (rows.length?rows.slice(0,200).map(x=>'<tr><td>'+esc(x.agent)+'</td><td><a href="https://re.kufar.by/vi/'+esc(x.id)+'" target="_blank" rel="noopener noreferrer">'+esc(x.id)+'</a></td><td>'+esc(x.evidence)+'</td><td>'+dtLocal(x.start)+'</td><td>'+dtLocal(x.end)+(x.open?' · активен':x.uncertain?' · неизвестно':' · выключен')+'</td><td class="num">'+f1x((x.end-x.start)/86400)+'</td><td class="num">'+x.raises+'</td></tr>').join(""):'<tr><td colspan="7" class="muted">Нет наблюдаемых включений за период</td></tr>')+
     '</tbody></table></div>'+(rows.length>200?'<p class="note">Показаны 200 последних включений.</p>':'')+'</div>';
 }
@@ -1338,20 +1348,21 @@ function pCurrent(){
 function pBadge(x){
   const dayText=n=>Number.isFinite(n)&&n>=1?" · день "+n:" · день не установлен";
   const packageDay=n=>Number.isFinite(n)&&n>=1?" · "+n+" из 7":" · день не установлен";
+  if(x.variant==="ribbon")return "";
   if(x.variant==="vip_highlight"){
     const vipDay=dayText(x.day_num), hiDay=dayText(x.highlight_day);
     return '<span class="promo-dual" style="display:inline-flex;flex-wrap:wrap;gap:4px;justify-content:flex-end"><span class="pill2 plain" title="'+(x.verified?"VIP подтверждён владельцем":"VIP наблюдается не менее трёх суток; точный пакет неизвестен")+'"><span class="promo-crown" aria-hidden="true">👑</span><span>VIP'+vipDay+'</span></span><span class="pill2 highlight" title="'+(x.verified?"Подсветка на 7 дней подтверждена владельцем":"Подсветка наблюдается, оплаченный срок неизвестен")+'">Подсветка'+hiDay+'</span></span>';
   }
   const lbl=({plain:"VIP",vip30:"VIP",x13:"X13",x13tail:"Подсветка",highlight:"Подсветка",bump:"Поднятие"})[x.variant]||"VIP";
-  const day=x.variant==="bump"?"":["x13","x13tail"].includes(x.variant)?packageDay(x.day_num):dayText(x.day_num);
+  const day=x.variant==="bump"?"":x.variant==="x13tail"?dayText(x.highlight_day)+" (X13"+packageDay(x.day_num)+")":dayText(x.day_num);
   const crown=["plain","vip30","x13"].includes(x.variant)?'<span class="promo-crown" aria-hidden="true">👑</span>':"";
-  const title=({vip30:"VIP: день наблюдения, оплаченный срок неизвестен",x13:"Предварительная классификация X13: корона и подсветка активны. Точный пакет неизвестен.",x13tail:"Продолжение предполагаемого X13; корона выключена, подсветка активна",plain:"VIP без подсветки; день наблюдения, оплаченный срок неизвестен",highlight:"Подсветка вне наблюдаемого X13; день наблюдения, точный срок неизвестен",bump:"Сегодня замечено изменение даты без VIP или подсветки; оплата неизвестна"})[x.variant]||"";
-  return `<span class="pill2 ${x.variant}" title="${title}">${crown}<span>${lbl}${day}</span></span>`;
+  const title=({vip30:"VIP: день наблюдения, оплаченный срок неизвестен",x13:"X13 — рабочая гипотеза с первого появления короны. На четвёртые непрерывные сутки — VIP. Покупка не подтверждена.",x13tail:"Продолжение предполагаемого X13; корона выключена, подсветка активна",plain:"VIP без подсветки; день наблюдения, оплаченный срок неизвестен",highlight:"Подсветка вне наблюдаемого X13; день наблюдения, точный срок неизвестен",bump:"Сегодня замечено изменение даты без VIP или подсветки; оплата неизвестна"})[x.variant]||"";
+  return `<span class="pill2 ${x.variant}" title="${title}">${crown}<span>${lbl}${day}</span></span>`+(x.variant==="x13"&&x.highlight_active?`<span class="pill2 highlight" title="Независимый срок наблюдения подсветки">Подсветка${dayText(x.highlight_day)}</span>`:"");
 }
 function pAdLine(x){
   const a = x.a;
   return `<div class="adnow ${x.status}"><a href="https://re.kufar.by/vi/${esc(x.ad_id)}" target="_blank" rel="noopener noreferrer">${esc(a.ad || a.t || "Объявление "+x.ad_id)}</a>
-    <div class="adnow-meta"><span>${a.a!=null?fmt1(a.a)+" м² · ":""}${eur(a)?fmt(eur(a))+" €":""}</span>${pBadge(x)}</div></div>`;
+    <div class="adnow-meta"><span>${a.a!=null?fmt1(a.a)+" м² · ":""}${eur(a)?fmt(eur(a))+" €":""}</span>${pBadge(x)}${ribbonBadge(a.rb)}</div></div>`;
 }
 function pTrend(P, days){
   const agents = [...new Set(P.effectDaily.map(x=>x.agent))].sort(pOrder);
@@ -1398,7 +1409,7 @@ function pEfficiency(P, days){
   // поднятия без VIP и выделения в тот же день
   const ex = new Set(cfg.excluded_agents);
   for(const d of days){ const D = CUBE.days[d]; if(!D) continue;
-    for(const e of D.ev){ if(e[2] !== "raise" || (D.pr||{})[e[1]] || !promoCompanyOk(e[1])) continue; const ag = pAgent(e[1]); if(!ag || ex.has(ag)) continue; const r = row(ag); r.bumps++; r.paid += +cfg.prices.bump||0; r.worked += +cfg.prices.bump||0; } }
+    for(const e of D.ev){ if(e[2] !== "raise" || (D.pr||{})[e[1]] || ribbonOnDay(e[1],d) || !promoCompanyOk(e[1])) continue; const ag = pAgent(e[1]); if(!ag || ex.has(ag)) continue; const r = row(ag); r.bumps++; r.paid += +cfg.prices.bump||0; r.worked += +cfg.prices.bump||0; } }
   return [...m.values()].map(r => ({...r, viewsRub: r.worked ? r.views/r.worked : 0, rubPhone: r.phones ? r.worked/r.phones : null, qualified: r.packages >= (cfg.min_packages_for_efficiency||3)}));
 }
 const f1x = n => n==null||!isFinite(n) ? "—" : n.toLocaleString("ru-RU",{minimumFractionDigits:1, maximumFractionDigits:1});
@@ -1414,10 +1425,11 @@ function viewPromo(){
     ${kpi(fmt(phones),"Открытия телефона","на рекламируемых объявлениях")}
     ${kpi(views ? (phones/views*100).toLocaleString("ru-RU",{minimumFractionDigits:1,maximumFractionDigits:1})+"%" : "—","Конверсия в открытие","открытия / просмотры")}
   </div>`;
+  h += `<p class="note">Ленточки за период: ${fmt(new Set(P.ribbonDaily.map(x=>x.ad_id)).size)} объявл. (учитываются независимо от других услуг). Дневные показатели эффективности и объявление-дни в таблицах ниже относятся к VIP и подсветке; отдельный результат ленточек из сохранённых счётчиков не определяется.</p>`;
   // Сейчас в рекламе
   const cur = pCurrent(), groups = new Map();
   for(const x of cur){ if(!groups.has(x.agent)) groups.set(x.agent,[]); groups.get(x.agent).push(x); }
-  const vipRank = {vip30:0, plain:0, vip_highlight:0, x13:1, x13tail:2, highlight:3, bump:4};
+  const vipRank = {vip30:0, plain:0, vip_highlight:0, x13:1, x13tail:2, highlight:3, ribbon:4, bump:5};
   const vipFirst = (x,y) => (vipRank[x.variant]??9) - (vipRank[y.variant]??9);
   const mainAgents=promoMainAgents(cfg), fixed = new Set(mainAgents);
   const candidates = [...groups.entries()].filter(([name]) => !fixed.has(name));
@@ -1451,7 +1463,7 @@ function viewPromo(){
   const stTable = (status, title) => { const rows = pAggregate(P, status).sort((a,b)=>pOrder(a.agent,b.agent)), lead = pLeader(rows);
     return `<h3 style="margin:14px 0 6px">${title}</h3><div class="tbl-wrap"><table><thead><tr><th>Агент</th><th class="num">Объявл.-дней</th><th class="num">Просмотры</th><th class="num">Открытия тел.</th><th class="num">Просм./день</th><th class="num">Тел./день</th></tr></thead><tbody>${
       rows.length ? rows.map(x => `<tr class="${x.agent===lead?"lead":""}"><td>${esc(x.agent)}${x.agent===lead?' <span class="badge on">Лидер</span>':""}</td><td class="num">${fmt(x.adDays)}</td><td class="num">${fmt(x.views)}</td><td class="num">${fmt(x.phones)}</td><td class="num">${f1x(x.viewsDay)}</td><td class="num">${fmt2(x.phonesDay)}</td></tr>`).join("") : `<tr><td colspan="6" class="muted">Нет рекламы этого типа</td></tr>`}</tbody></table></div>`; };
-  h += `<div class="panel sec"><h2>VIP, X13 и подсветка</h2><p class="note" style="margin-top:-4px">X13 — предварительная классификация при совместном наличии короны и подсветки. При сохранении короны на четвёртые сутки или подтверждении отдельных услуг показаны раздельные метки. Дневные агрегаты приближённые: внутри дня возможна смена услуги, точные часы просмотров неизвестны.</p>${stTable("vip","VIP")}${stTable("vip_highlight","VIP + подсветка")}${stTable("x13","X13? — обе фазы")}${stTable("highlight","Подсветка вне установленного X13")}</div>`;
+  h += `<div class="panel sec"><h2>VIP, X13 и подсветка</h2><p class="note" style="margin-top:-4px">X13 — предварительная классификация с первого появления короны, независимо от подсветки. На четвёртые непрерывные сутки весь цикл относится к VIP. Подсветка имеет собственный отсчёт. Дневные агрегаты приближённые: внутри дня возможна смена услуги, точные часы просмотров неизвестны.</p>${stTable("vip","VIP")}${stTable("vip_highlight","VIP + подсветка")}${stTable("x13","X13? — обе фазы")}${stTable("highlight","Подсветка вне установленного X13")}</div>`;
   // Динамика
   const T = pTrend(P, days);
   h += `<div class="panel sec"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><h2>Динамика рекламы</h2>
