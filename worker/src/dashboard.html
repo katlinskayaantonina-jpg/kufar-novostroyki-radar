@@ -1183,7 +1183,11 @@ function x13WindowsFrom(events,now=CAT?.generated??Infinity,id=""){
   return crowns.filter(v=>!crownIsVip(v,id)).map((v)=>{
     const next=crowns.find(n=>n.start>v.start);
     const stop=ev.find(e=>e[0]>=v.end&&(e[2]==="gone"||e[2]==="promo_hl"&&!Number(e[4])));
-    return {start:v.start,both:v.start,end:Math.min(v.start+7*86400,next?.start??Infinity,stop?.[0]??Infinity),vipStart:v.start,vipEnd:v.open?null:v.end};
+    const end=Math.min(v.start+7*86400,next?.start??Infinity,stop?.[0]??Infinity);
+    // Tail requires colour that was already active when the crown turned off.
+    // A later independent highlight activation is not the tail of an old X13.
+    const tailStart=!v.open&&!v.uncertain&&currentOnSince(ev,"promo_hl",v.end)!==null&&end>v.end?v.end:null;
+    return {start:v.start,both:v.start,end,vipStart:v.start,vipEnd:v.open?null:v.end,tailStart};
   });
 }
 function x13Windows(id){
@@ -1205,7 +1209,7 @@ function observedPromoEvents(id){
 }
 function observedX13Windows(events,now=CAT.generated,id=""){return x13WindowsFrom(events,now,id);}
 function displayX13At(events,now,pp,id=""){
-  return observedX13Windows(events,now,id).filter(w=>w.start<=now&&now<w.end&&(pp||w.vipEnd!==null&&w.vipEnd<=now)).at(-1);
+  return observedX13Windows(events,now,id).filter(w=>w.start<=now&&now<w.end&&(pp||w.tailStart!==null&&w.tailStart<=now)).at(-1);
 }
 function historicalPromoStatus(id,day,code){
   const from=Date.parse(day+"T00:00:00+03:00")/1000,to=from+86400;
@@ -1217,7 +1221,7 @@ function historicalPromoStatus(id,day,code){
     const overlap=currentOnSince(ev,"promo_hl",from)!==null||ev.some(e=>e[0]>=from&&e[0]<to&&e[2]==="promo_hl"&&Number(e[4])===1);
     return overlap?"vip_highlight":"vip";
   }
-  if(x13Windows(id).some(w=>w.start<to&&w.end>from&&w.vipEnd!==null&&w.vipEnd<to))return "x13";
+  if(x13Windows(id).some(w=>w.tailStart!==null&&w.tailStart<to&&w.end>from))return "x13";
   return "highlight";
 }
 function promoVisual(id,a,now){
@@ -1244,8 +1248,10 @@ function ribbonBadge(value){
 function ribbonOnDay(id,d){
   const start=Date.parse(d+"T00:00:00+03:00")/1000,end=start+86400,a=CAT.ads[id];
   if(d===dayOfTs(CAT.generated)&&a?.rb&&a.act&&a.ls>=CAT.generated-600)return true;
+  const events=vipEventIndex()[id]||[];
+  if(!events.some(e=>e[2]==="promo_rb"))return false;
   let active=false;
-  for(const e of promotionEventsWithoutShortAbsence(vipEventIndex()[id]||[])){
+  for(const e of promotionEventsWithoutShortAbsence(events)){
     if(e[0]>=end)break;
     if(e[2]!=="promo_rb"&&e[2]!=="gone")continue;
     if(e[0]>=start&&(active||e[2]==="promo_rb"&&e[4]))return true;
