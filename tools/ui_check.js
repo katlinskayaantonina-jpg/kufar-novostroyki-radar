@@ -30,7 +30,7 @@ const { chromium } = require('playwright');
       newCombo:promoPhase(true,true,s,undefined,undefined,false,undefined).variant,
       longCombo:promoPhase(true,true,s+3*d,s,s,false,s).variant,
       firstHighlight:badgeText(promoPhase(false,true,s,null,null,false,s)),
-      sameGreen:(()=>{const box=document.createElement("div");box.innerHTML=pBadge(promoPhase(true,true,s,s,s,false,s))+pBadge(promoPhase(false,true,s+4*d,null,s,false,s));return !!box.querySelector(".pill2.x13")&&!!box.querySelector(".pill2.highlight")&&!!box.querySelector(".pill2.x13tail")})(),
+      sameGreen:(()=>{const box=document.createElement("div");box.innerHTML=pBadge(promoPhase(true,true,s,s,s,false,s))+pBadge(promoPhase(false,true,s+4*d,null,s,false,s));return !!box.querySelector(".pill2.x13")&&!box.querySelector(".pill2.highlight")&&!!box.querySelector(".pill2.x13tail")&&box.querySelectorAll(".pill2").length===2})(),
       expired:sample(false,true,8,null,w.start),phaseDay:promoPhase(false,true,s+4*d,null,w.start,false).day_num,
       falsePrices:pPackages().filter(x=>x.package==="vip30"||x.package.endsWith("_unknown")&&x.price!==null).length};
   });
@@ -39,9 +39,9 @@ const { chromium } = require('playwright');
     const source = document.documentElement.innerHTML;
     return {
       oldVipColor: source.includes("VIP + цвет") || source.includes("VIP и цвет") || source.includes("VIP без цвета"),
-      x13Label: source.includes("X13 — рабочая гипотеза"),
+      x13Label: source.includes("Предполагаемый X13 с первого появления короны"),
       highlightHeader: source.includes("<th>Подсветка</th>"),
-      crownAndHighlight: source.includes("Подсветка имеет собственный отсчёт")
+      crownAndHighlight: source.includes("Вторая фаза предполагаемого X13")
     };
   });
   out.promo_label_probe = promoLabelProbe;
