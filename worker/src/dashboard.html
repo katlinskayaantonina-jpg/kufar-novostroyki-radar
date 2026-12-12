@@ -1088,7 +1088,7 @@ function pPackages(){
 }
 function pAggregate(P, status){
   const m = new Map(), get = a => { if(!m.has(a)) m.set(a,{agent:a, adDays:0, views:0, phones:0}); return m.get(a); };
-  for(const x of P.promoDaily) if(!status || x.promo_status===status) get(x.agent).adDays++;
+  for(const x of P.promoDaily) if(status ? x.promo_status===status : x.promo_status!=="ribbon") get(x.agent).adDays++;
   for(const x of P.effectDaily) if(!status || x.promo_status===status){ const r = get(x.agent); r.views += x.views; r.phones += x.phoneviews; }
   return [...m.values()].map(r => ({...r, viewsDay: r.adDays ? r.views/r.adDays : 0, phonesDay: r.adDays ? r.phones/r.adDays : 0}));
 }
@@ -1147,10 +1147,10 @@ function promoPhase(pp,hl,now,vipStart,xStart,bump,highlightStart,verified) {
   const d=vipObservedDay(xStart,now);
   if(pp){
     if(!verified?.vipDay&&!(v>=4))return {status:"x13",variant:"x13",day_num:v,highlight_day:hl?h:null,highlight_active:hl};
-    if(hl)return {status:"vip_highlight",variant:"vip_highlight",day_num:v,highlight_day:h,verified:!!verified};
-    return {status:"vip",variant:"plain",day_num:v,verified:!!verified};
+    if(hl)return {status:"vip_highlight",variant:"vip_highlight",day_num:v,highlight_day:h,verified:!!(verified?.vipDay&&verified?.highlightDay)};
+    return {status:"vip",variant:"plain",day_num:v,verified:!!verified?.vipDay};
   }
-  if(hl)return !verified?.highlightDay&&d>=1&&d<=7?{status:"x13",variant:"x13tail",day_num:d,highlight_day:h}:{status:"highlight",variant:"highlight",day_num:h,verified:!!verified};
+  if(hl)return !verified?.highlightDay&&d>=1&&d<=7?{status:"x13",variant:"x13tail",day_num:d,highlight_day:h}:{status:"highlight",variant:"highlight",day_num:h,verified:!!verified?.highlightDay};
   if(bump)return {status:"bump",variant:"bump",day_num:null};
   return null;
 }
@@ -1348,7 +1348,7 @@ function pBadge(x){
     return '<span class="promo-dual" style="display:inline-flex;flex-wrap:wrap;gap:4px;justify-content:flex-end"><span class="pill2 plain" title="'+(x.verified?"VIP подтверждён владельцем":"VIP наблюдается не менее трёх суток; точный пакет неизвестен")+'"><span class="promo-crown" aria-hidden="true">👑</span><span>VIP'+vipDay+'</span></span><span class="pill2 highlight" title="'+(x.verified?"Подсветка на 7 дней подтверждена владельцем":"Подсветка наблюдается, оплаченный срок неизвестен")+'">Подсветка'+hiDay+'</span></span>';
   }
   const lbl=({plain:"VIP",vip30:"VIP",x13:"X13",x13tail:"Подсветка",highlight:"Подсветка",bump:"Поднятие"})[x.variant]||"VIP";
-  const day=x.variant==="bump"?"":x.variant==="x13tail"?" · X13"+packageDay(x.day_num)+" / "+dayText(x.highlight_day).replace(/^ · /,""):dayText(x.day_num);
+  const day=x.variant==="bump"?"":x.variant==="x13tail"?dayText(x.highlight_day)+" (X13"+packageDay(x.day_num)+")":dayText(x.day_num);
   const crown=["plain","vip30","x13"].includes(x.variant)?'<span class="promo-crown" aria-hidden="true">👑</span>':"";
   const title=({vip30:"VIP: день наблюдения, оплаченный срок неизвестен",x13:"X13 — рабочая гипотеза с первого появления короны. На четвёртые непрерывные сутки — VIP. Покупка не подтверждена.",x13tail:"Продолжение предполагаемого X13; корона выключена, подсветка активна",plain:"VIP без подсветки; день наблюдения, оплаченный срок неизвестен",highlight:"Подсветка вне наблюдаемого X13; день наблюдения, точный срок неизвестен",bump:"Сегодня замечено изменение даты без VIP или подсветки; оплата неизвестна"})[x.variant]||"";
   return `<span class="pill2 ${x.variant}" title="${title}">${crown}<span>${lbl}${day}</span></span>`+(x.variant==="x13"&&x.highlight_active?`<span class="pill2 highlight" title="Независимый срок наблюдения подсветки">Подсветка${dayText(x.highlight_day)}</span>`:"");
@@ -1419,7 +1419,7 @@ function viewPromo(){
     ${kpi(fmt(phones),"Открытия телефона","на рекламируемых объявлениях")}
     ${kpi(views ? (phones/views*100).toLocaleString("ru-RU",{minimumFractionDigits:1,maximumFractionDigits:1})+"%" : "—","Конверсия в открытие","открытия / просмотры")}
   </div>`;
-  h += `<p class="note">Ленточки за период: ${fmt(new Set(P.ribbonDaily.map(x=>x.ad_id)).size)} объявл. (учитываются независимо от других услуг). Просмотры и открытия телефона в старых дневных данных учитывают только VIP и подсветку; отдельно приписывать их ленточкам нельзя.</p>`;
+  h += `<p class="note">Ленточки за период: ${fmt(new Set(P.ribbonDaily.map(x=>x.ad_id)).size)} объявл. (учитываются независимо от других услуг). Дневные показатели эффективности и объявление-дни в таблицах ниже относятся к VIP и подсветке; отдельный результат ленточек из сохранённых счётчиков не определяется.</p>`;
   // Сейчас в рекламе
   const cur = pCurrent(), groups = new Map();
   for(const x of cur){ if(!groups.has(x.agent)) groups.set(x.agent,[]); groups.get(x.agent).push(x); }
