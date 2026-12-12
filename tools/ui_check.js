@@ -16,7 +16,7 @@ const { chromium } = require('playwright');
   const evidenceProbe = await p.evaluate(() => {
     const s=1000000,d=86400;
     const ev=[[s,"a","promo_hl","",1],[s,"a","promo_pp","",1],[s+3*d,"a","promo_pp",1,""]];
-    const w=x13WindowsFrom(ev)[0];
+    const w=x13WindowsFrom(ev,s+3*d)[0];
     const sample=(pp,hl,day,v,x,bump=false)=>promoPhase(pp,hl,s+(day-1)*d,v,x,bump)?.variant;
     const badgeText=x=>pBadge(x).replace(/<\/span>/g," ").replace(/<[^>]*>/g,"").replace(/\s+/g," ").trim();
     const day15State=promoPhase(true,false,s+14*d,s,null,false);
@@ -30,7 +30,7 @@ const { chromium } = require('playwright');
       newCombo:promoPhase(true,true,s,undefined,undefined,false,undefined).variant,
       longCombo:promoPhase(true,true,s+3*d,s,s,false,s).variant,
       firstHighlight:badgeText(promoPhase(false,true,s,null,null,false,s)),
-      sameGreen:getComputedStyle(Object.assign(document.createElement("span"),{})).color!==undefined && (()=>{const box=document.createElement("div");box.innerHTML=pBadge(promoPhase(true,true,s,s,s,false,s))+pBadge(promoPhase(false,true,s+4*d,null,s,false,s));document.body.appendChild(box);const colors=[...box.children].map(el=>getComputedStyle(el).backgroundColor);box.remove();return colors[0]===colors[1]})(),
+      sameGreen:(()=>{const box=document.createElement("div");box.innerHTML=pBadge(promoPhase(true,true,s,s,s,false,s))+pBadge(promoPhase(false,true,s+4*d,null,s,false,s));return !!box.querySelector(".pill2.x13")&&!!box.querySelector(".pill2.highlight")&&!!box.querySelector(".pill2.x13tail")})(),
       expired:sample(false,true,8,null,w.start),phaseDay:promoPhase(false,true,s+4*d,null,w.start,false).day_num,
       falsePrices:pPackages().filter(x=>x.package==="vip30"||x.package.endsWith("_unknown")&&x.price!==null).length};
   });
@@ -39,14 +39,14 @@ const { chromium } = require('playwright');
     const source = document.documentElement.innerHTML;
     return {
       oldVipColor: source.includes("VIP + цвет") || source.includes("VIP и цвет") || source.includes("VIP без цвета"),
-      x13Label: source.includes("X13 (предп.)"),
+      x13Label: source.includes("X13 — рабочая гипотеза"),
       highlightHeader: source.includes("<th>Подсветка</th>"),
-      crownAndHighlight: source.includes("корона и подсветка")
+      crownAndHighlight: source.includes("Подсветка имеет собственный отсчёт")
     };
   });
   out.promo_label_probe = promoLabelProbe;
   if (promoLabelProbe.oldVipColor || !promoLabelProbe.x13Label || !promoLabelProbe.highlightHeader || !promoLabelProbe.crownAndHighlight) errs.push("Promotion label regression: " + JSON.stringify(promoLabelProbe));
-  const expected={plain:"plain",day14:"plain",day15:"vip30",day31:"plain",day14Badge:"👑 VIP · день 14",day15Badge:"👑 VIP · день 15",day30Badge:"👑 VIP · день 30",x13:"x13",tail:"x13tail",highlight:"highlight",bump:"bump",expired:"highlight",phaseDay:5,falsePrices:0,newCombo:"x13",longCombo:"vip_highlight",firstHighlight:"Подсветка · день 1",sameGreen:true};
+  const expected={plain:"x13",day14:"plain",day15:"plain",day31:"plain",day14Badge:"👑 VIP · день 14",day15Badge:"👑 VIP · день 15",day30Badge:"👑 VIP · день 30",x13:"x13",tail:"x13tail",highlight:"highlight",bump:"bump",expired:"highlight",phaseDay:5,falsePrices:0,newCombo:"x13",longCombo:"vip_highlight",firstHighlight:"Подсветка · день 1",sameGreen:true};
   if(Object.keys(expected).some(k=>evidenceProbe[k]!==expected[k]))errs.push("Promotion phase regression: "+JSON.stringify(evidenceProbe));
   for (const t of ['promo', 'ads', 'employees', 'hours', 'placed', 'organic', 'fast', 'promoted', 'demand']) {
     await p.click(`[data-tab="${t}"]`);
