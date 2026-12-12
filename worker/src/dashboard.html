@@ -179,8 +179,7 @@ select{border:1px solid var(--line);background:var(--surface);border-radius:8px;
 .pill2.plain,.pill2.vip30{background:#7624E8;color:#fff}
 .pill2.x13{background:#B9DF7B;color:#203614}
 .pill2.x13tail{background:#B9DF7B;color:#203614}
-.pill2.highlight{background:#F1A45B;color:#301a05}
-.pill2.highlight_unknown{background:#d9dce0;color:#333b45}
+.pill2.highlight,.pill2.highlight_unknown{background:#F1A45B;color:#301a05}
 .pill2.bump{background:#78BCE9;color:#102437}
 .pill2{display:inline-flex;align-items:center;gap:4px;vertical-align:middle;border:1px solid transparent}
 .pill2 .promo-crown{font-size:17px;line-height:1;flex:none}
@@ -1462,7 +1461,7 @@ function viewPromo(){
   const fourth = candidates.length ? candidates[0][0] : null;
   const shownAgents = [...mainAgents, ...(fourth ? [fourth] : [])];
   h += `<div class="panel sec"><h2>Сейчас в рекламе <span class="pill" style="font-size:11px">последний обход ${dtLocal(CAT.generated)}</span></h2>
-    <p class="note">Зелёный — предполагаемый X13, оранжевый — отдельно наблюдаемая подсветка, серый — подсветка с неустановленным происхождением текущего пакета, фиолетовый — длительный VIP. Ленточки — в цветах Kufar.</p>
+    <p class="note">Зелёный — предполагаемый X13, оранжевый — подсветка вне текущего X13 (в том числе с неустановленным сроком покупки), голубой — отдельное поднятие, фиолетовый — длительный VIP. Ленточки — в цветах Kufar.</p>
     <div class="pgrid4">` +
     shownAgents.map(a => { const rows = (groups.get(a)||[]).sort(vipFirst);
       return `<div class="agentcard"><div class="agenttop"><b>${esc(a)}</b></div>${rows.map(pAdLine).join("") || `<div class="muted" style="padding:12px 0">Сейчас активной рекламы нет</div>`}</div>`; }).join("") + `</div>`;
