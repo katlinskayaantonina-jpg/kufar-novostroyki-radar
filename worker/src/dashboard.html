@@ -180,6 +180,7 @@ select{border:1px solid var(--line);background:var(--surface);border-radius:8px;
 .pill2.x13{background:#B9DF7B;color:#203614}
 .pill2.x13tail{background:#B9DF7B;color:#203614}
 .pill2.highlight{background:#F1A45B;color:#301a05}
+.pill2.highlight_unknown{background:#d9dce0;color:#333b45}
 .pill2.bump{background:#78BCE9;color:#102437}
 .pill2{display:inline-flex;align-items:center;gap:4px;vertical-align:middle;border:1px solid transparent}
 .pill2 .promo-crown{font-size:17px;line-height:1;flex:none}
@@ -1141,16 +1142,16 @@ function currentOnSince(events,kind,now){
   }
   return start;
 }
-function promoPhase(pp,hl,now,vipStart,xStart,bump,highlightStart,verified) {
+function promoPhase(pp,hl,now,vipStart,xStart,bump,highlightStart,verified,highlightUncertain=false) {
   const v=verified?.vipDay?calendarPromoDay(verified.vipDay,now):vipObservedDay(vipStart,now);
   const h=verified?.highlightDay&&hl?calendarPromoDay(verified.highlightDay,now):vipObservedDay(highlightStart,now);
   const d=vipObservedDay(xStart,now);
   if(pp){
-    if(!verified?.vipDay&&!(v>=4))return {status:"x13",variant:"x13",day_num:v,highlight_day:hl?h:null,highlight_active:hl};
-    if(hl)return {status:"vip_highlight",variant:"vip_highlight",day_num:v,highlight_day:h,verified:!!(verified?.vipDay&&verified?.highlightDay)};
+    if(!verified?.vipDay&&!(v>=4))return {status:"x13",variant:"x13",day_num:v,highlight_day:hl?h:null,highlight_active:hl,highlight_independent:!!verified?.highlightDay};
+    if(hl)return {status:"vip_highlight",variant:"vip_highlight",day_num:v,highlight_day:h,highlight_uncertain:highlightUncertain,verified:!!(verified?.vipDay&&verified?.highlightDay)};
     return {status:"vip",variant:"plain",day_num:v,verified:!!verified?.vipDay};
   }
-  if(hl)return !verified?.highlightDay&&d>=1&&d<=7?{status:"x13",variant:"x13tail",day_num:d,highlight_day:h}:{status:"highlight",variant:"highlight",day_num:h,verified:!!verified?.highlightDay};
+  if(hl)return !verified?.highlightDay&&d>=1&&d<=7?{status:"x13",variant:"x13tail",day_num:d,highlight_day:h}:{status:"highlight",variant:highlightUncertain||h===null||h>7?"highlight_unknown":"highlight",day_num:h,verified:!!verified?.highlightDay};
   if(bump)return {status:"bump",variant:"bump",day_num:null};
   return null;
 }
@@ -1233,17 +1234,31 @@ function promoVisual(id,a,now){
   const h=currentOnSince(ev,"promo_hl",now);
   const k=VERIFIED_SEPARATE_PROMO[id];
   const known=k?{vipDay:v!==null&&knownVipStart(id,v)?k.vipDay:null,highlightDay:h!==null&&dayOfTs(h)===k.highlightDay&&verifiedSeparateAt(id,now)?k.highlightDay:null}:null;
-  const phase=promoPhase(!!a.pp,!!a.hl,now,v??undefined,x?.start,raised,h??undefined,known);
+  // A continuous highlight may be the remainder of an earlier X13 or an unobserved renewal.
+  // Never infer an independent purchase date from the expiry of a package.
+  const priorX13=!!a.hl&&h!==null&&observedX13Windows(ev,now,id).some(w=>w.start<=now&&w.end>h&&w.end<=now&&w.tailStart!==null);
+  const highlightUncertain=!!a.hl&&!known?.highlightDay&&(h===null||vipObservedDay(h,now)>7||priorX13);
+  const phase=promoPhase(!!a.pp,!!a.hl,now,v??undefined,x?.start,raised,h??undefined,known,highlightUncertain);
   return phase||(a.rb?{status:"ribbon",variant:"ribbon",day_num:null}:null);
 }
-function ribbonLabel(value){
-  if(!value)return "";
-  const t=String(value);
-  return t.includes("ribbons_promo")?"Акция":t.includes("ribbons_discount")?"Скидка":"Ленточка";
+// Display dictionary read from Kufar's public listing page, 2026-12-12.
+const KUFAR_RIBBONS={
+  ribbons_discount:{label:"Выгодная цена",color:"#00c853"},
+  ribbons_promo:{label:"Акция",color:"#ff1744"},
+  ribbons_gift:{label:"Цена снижена",color:"#02bcd4"},
+  ribbons_bomb:{label:"Новое",color:"#7c43ff"},
+  ribbons_bestseller:{label:"Хит продаж",color:"#e040fb"},
+  ribbons_urgent:{label:"Срочно",color:"#ff8f00"}
+};
+function ribbonInfo(value){
+  if(!value)return null;
+  const key=String(value).trim().replace(/^"+|"+$/g,"");
+  return Object.prototype.hasOwnProperty.call(KUFAR_RIBBONS,key)?KUFAR_RIBBONS[key]:{label:"Ленточка",color:"#747b85"};
 }
+function ribbonLabel(value){return ribbonInfo(value)?.label||"";}
 function ribbonBadge(value){
-  const label=ribbonLabel(value);
-  return label?'<span class="pill2 ribbon" title="Отдельный наблюдаемый признак продвижения">'+esc(label)+'</span>':"";
+  const info=ribbonInfo(value);
+  return info?'<span class="pill2 ribbon" style="background:'+info.color+';color:#ffffff" title="Отдельный наблюдаемый признак продвижения">'+esc(info.label)+'</span>':"";
 }
 function ribbonOnDay(id,d){
   const start=Date.parse(d+"T00:00:00+03:00")/1000,end=start+86400,a=CAT.ads[id];
@@ -1348,16 +1363,24 @@ function pCurrent(){
 function pBadge(x){
   const dayText=n=>Number.isFinite(n)&&n>=1?" · день "+n:" · день не установлен";
   const packageDay=n=>Number.isFinite(n)&&n>=1?" · "+n+" из 7":" · день не установлен";
+  const observedText=n=>Number.isFinite(n)&&n>=1?" · наблюдается "+n+" "+(n%100>=11&&n%100<=14?"дней":n%10===1?"день":n%10>=2&&n%10<=4?"дня":"дней"):" · срок неизвестен";
+  const crown='<span class="promo-crown" aria-hidden="true">👑</span>';
+  const badge=(cls,label,title,icon="")=>`<span class="pill2 ${cls}" title="${esc(title)}">${icon}<span>${esc(label)}</span></span>`;
   if(x.variant==="ribbon")return "";
-  if(x.variant==="vip_highlight"){
-    const vipDay=dayText(x.day_num), hiDay=dayText(x.highlight_day);
-    return '<span class="promo-dual" style="display:inline-flex;flex-wrap:wrap;gap:4px;justify-content:flex-end"><span class="pill2 plain" title="'+(x.verified?"VIP подтверждён владельцем":"VIP наблюдается не менее трёх суток; точный пакет неизвестен")+'"><span class="promo-crown" aria-hidden="true">👑</span><span>VIP'+vipDay+'</span></span><span class="pill2 highlight" title="'+(x.verified?"Подсветка на 7 дней подтверждена владельцем":"Подсветка наблюдается, оплаченный срок неизвестен")+'">Подсветка'+hiDay+'</span></span>';
+  if(x.variant==="x13"||x.variant==="x13tail"){
+    const tail=x.variant==="x13tail";
+    const primary=badge(x.variant,(tail?"X13 · подсветка":"X13")+packageDay(x.day_num),tail?"Вторая фаза предполагаемого X13: корона выключена, подсветка активна.":"Предполагаемый X13 с первого появления короны. Покупка не подтверждена.",tail?"":crown);
+    return primary+(!tail&&x.highlight_independent?badge("highlight","Подсветка"+dayText(x.highlight_day),"Отдельная подсветка подтверждена владельцем."):"");
   }
-  const lbl=({plain:"VIP",vip30:"VIP",x13:"X13",x13tail:"Подсветка",highlight:"Подсветка",bump:"Поднятие"})[x.variant]||"VIP";
-  const day=x.variant==="bump"?"":x.variant==="x13tail"?dayText(x.highlight_day)+" (X13"+packageDay(x.day_num)+")":dayText(x.day_num);
-  const crown=["plain","vip30","x13"].includes(x.variant)?'<span class="promo-crown" aria-hidden="true">👑</span>':"";
-  const title=({vip30:"VIP: день наблюдения, оплаченный срок неизвестен",x13:"X13 — рабочая гипотеза с первого появления короны. На четвёртые непрерывные сутки — VIP. Покупка не подтверждена.",x13tail:"Продолжение предполагаемого X13; корона выключена, подсветка активна",plain:"VIP без подсветки; день наблюдения, оплаченный срок неизвестен",highlight:"Подсветка вне наблюдаемого X13; день наблюдения, точный срок неизвестен",bump:"Сегодня замечено изменение даты без VIP или подсветки; оплата неизвестна"})[x.variant]||"";
-  return `<span class="pill2 ${x.variant}" title="${title}">${crown}<span>${lbl}${day}</span></span>`+(x.variant==="x13"&&x.highlight_active?`<span class="pill2 highlight" title="Независимый срок наблюдения подсветки">Подсветка${dayText(x.highlight_day)}</span>`:"");
+  if(x.variant==="vip_highlight"){
+    const v=badge("plain","VIP"+dayText(x.day_num),"Длительное наблюдаемое VIP; оплаченный срок неизвестен.",crown);
+    const h=badge(x.highlight_uncertain?"highlight_unknown":"highlight","Подсветка"+(x.highlight_uncertain?observedText(x.highlight_day):dayText(x.highlight_day)),x.highlight_uncertain?"Происхождение текущей подсветки и срок покупки не установлены.":"Подсветка вне X13; срок покупки неизвестен.");
+    return '<span class="promo-dual" style="display:inline-flex;flex-wrap:wrap;gap:4px;justify-content:flex-end">'+v+h+'</span>';
+  }
+  if(x.variant==="highlight_unknown")return badge("highlight_unknown","Подсветка"+observedText(x.day_num),"Подсветка наблюдается непрерывно; текущий пакет и дата его покупки не установлены.");
+  if(x.variant==="highlight")return badge("highlight","Подсветка"+dayText(x.day_num),"Отдельно наблюдаемая подсветка; оплаченный срок неизвестен.");
+  if(x.variant==="bump")return badge("bump","Поднятие","Изменение даты без VIP или подсветки; оплата неизвестна.");
+  return badge("plain","VIP"+dayText(x.day_num),"Длительное наблюдаемое VIP; оплаченный срок неизвестен.",crown);
 }
 function pAdLine(x){
   const a = x.a;
@@ -1429,7 +1452,7 @@ function viewPromo(){
   // Сейчас в рекламе
   const cur = pCurrent(), groups = new Map();
   for(const x of cur){ if(!groups.has(x.agent)) groups.set(x.agent,[]); groups.get(x.agent).push(x); }
-  const vipRank = {vip30:0, plain:0, vip_highlight:0, x13:1, x13tail:2, highlight:3, ribbon:4, bump:5};
+  const vipRank = {vip30:0, plain:0, vip_highlight:0, x13:1, x13tail:2, highlight:3, highlight_unknown:4, ribbon:5, bump:6};
   const vipFirst = (x,y) => (vipRank[x.variant]??9) - (vipRank[y.variant]??9);
   const mainAgents=promoMainAgents(cfg), fixed = new Set(mainAgents);
   const candidates = [...groups.entries()].filter(([name]) => !fixed.has(name));
@@ -1439,6 +1462,7 @@ function viewPromo(){
   const fourth = candidates.length ? candidates[0][0] : null;
   const shownAgents = [...mainAgents, ...(fourth ? [fourth] : [])];
   h += `<div class="panel sec"><h2>Сейчас в рекламе <span class="pill" style="font-size:11px">последний обход ${dtLocal(CAT.generated)}</span></h2>
+    <p class="note">Зелёный — предполагаемый X13, оранжевый — отдельно наблюдаемая подсветка, серый — подсветка с неустановленным происхождением текущего пакета, фиолетовый — длительный VIP. Ленточки — в цветах Kufar.</p>
     <div class="pgrid4">` +
     shownAgents.map(a => { const rows = (groups.get(a)||[]).sort(vipFirst);
       return `<div class="agentcard"><div class="agenttop"><b>${esc(a)}</b></div>${rows.map(pAdLine).join("") || `<div class="muted" style="padding:12px 0">Сейчас активной рекламы нет</div>`}</div>`; }).join("") + `</div>`;
