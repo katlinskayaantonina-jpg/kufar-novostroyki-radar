@@ -1363,7 +1363,7 @@ function pCurrent(){
 function pBadge(x){
   const dayText=n=>Number.isFinite(n)&&n>=1?" · день "+n:" · день не установлен";
   const packageDay=n=>Number.isFinite(n)&&n>=1?" · "+n+" из 7":" · день не установлен";
-  const observedText=n=>Number.isFinite(n)&&n>=1?" · наблюдается "+n+" дн.":" · срок неизвестен";
+  const observedText=n=>Number.isFinite(n)&&n>=1?" · наблюдается "+n+" "+(n%100>=11&&n%100<=14?"дней":n%10===1?"день":n%10>=2&&n%10<=4?"дня":"дней"):" · срок неизвестен";
   const crown='<span class="promo-crown" aria-hidden="true">👑</span>';
   const badge=(cls,label,title,icon="")=>`<span class="pill2 ${cls}" title="${esc(title)}">${icon}<span>${esc(label)}</span></span>`;
   if(x.variant==="ribbon")return "";
@@ -1462,6 +1462,7 @@ function viewPromo(){
   const fourth = candidates.length ? candidates[0][0] : null;
   const shownAgents = [...mainAgents, ...(fourth ? [fourth] : [])];
   h += `<div class="panel sec"><h2>Сейчас в рекламе <span class="pill" style="font-size:11px">последний обход ${dtLocal(CAT.generated)}</span></h2>
+    <p class="note">Зелёный — предполагаемый X13, оранжевый — отдельно наблюдаемая подсветка, серый — подсветка с неустановленным происхождением текущего пакета, фиолетовый — длительный VIP. Ленточки — в цветах Kufar.</p>
     <div class="pgrid4">` +
     shownAgents.map(a => { const rows = (groups.get(a)||[]).sort(vipFirst);
       return `<div class="agentcard"><div class="agenttop"><b>${esc(a)}</b></div>${rows.map(pAdLine).join("") || `<div class="muted" style="padding:12px 0">Сейчас активной рекламы нет</div>`}</div>`; }).join("") + `</div>`;
