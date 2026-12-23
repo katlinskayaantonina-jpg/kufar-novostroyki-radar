@@ -1,0 +1,59 @@
+name: Raw compression audit
+on:
+  push:
+    paths: [".github/workflows/raw-compression-audit.yml"]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests
+      - env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          PYTHONPATH=collector python - <<'PY'
+          import os, requests, json, gzip, datetime, collections
+          from kv import KV, clean_token, API
+          account=os.environ["CLOUDFLARE_ACCOUNT_ID"].strip()
+          r=requests.get(f"{API}/accounts/{account}/storage/kv/namespaces",headers={"Authorization":"Bearer "+clean_token(os.environ["CLOUDFLARE_API_TOKEN"])},params={"per_page":100},timeout=30)
+          r.raise_for_status()
+          kv=KV(namespace_id=next(x["id"] for x in r.json()["result"] if x["title"]=="radar-data"))
+          def forbidden(*a,**k): raise RuntimeError("Writes forbidden")
+          kv.put_bytes=kv.put_json=forbidden
+          def size(x): return len(gzip.compress(json.dumps(x,separators=(",",":"),ensure_ascii=False).encode(),compresslevel=9,mtime=0))
+          today=datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=3))).date()
+          for offset in (1,2,3,7,14,30):
+              day=str(today-datetime.timedelta(days=offset))
+              rows=kv.get_json("raw:"+day,default=[]) or []
+              groups={}
+              unchanged=0
+              for i,(aid,ts,v,p) in enumerate(rows):
+                  g=groups.setdefault(aid,[])
+                  if g and g[-1][-2:]==[v,p]:
+                      unchanged+=1
+                  g.append([i,ts,v,p])
+              packed={}
+              for aid,g in groups.items():
+                  prev=None
+                  out=[]
+                  for i,t,v,p in g:
+                      out.append([i,t] if prev==(v,p) else [i,t,v,p])
+                      prev=(v,p)
+                  packed[aid]=out
+              restored=[None]*len(rows)
+              for aid,g in packed.items():
+                  prev=None
+                  for row in g:
+                      i,t=row[:2]
+                      if len(row)==4: prev=tuple(row[2:])
+                      restored[i]=[aid,t,*prev]
+              assert restored==rows
+              print(json.dumps(dict(day=day,rows=len(rows),unchanged=unchanged,original=size(rows),compact=size(packed),verified=True)))
+          PY
