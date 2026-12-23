@@ -78,6 +78,22 @@ class CounterRecovery(unittest.TestCase):
         self.assertEqual(s["counter_forbidden"] + s["counter_skipped_source"], len(ids))
         self.assertTrue(all(r[1] is None for r in results))
 
+    def test_counter_diagnostics_tracks_confirmed_gaps_and_sparse_phone(self):
+        state = {}
+        ads = {"a": {"act": 1, "c": "A", "m": 1, "p": 2},
+               "b": {"act": 1, "c": "A", "p": 2}}
+        first = radar.counter_diagnostics(state, ads, ["a"],
+                    {"a": "counter_empty_map", "b": "counter_sparse_phone"}, 100)
+        self.assertEqual(first["by_company_priority"]["A:hot"]["empty_after_previous_measurement"], 1)
+        self.assertEqual(first["by_company_priority"]["A:cold"]["phone_missing_after_positive"], 1)
+        again = radar.counter_diagnostics(state, ads, ["a"], {"a": "counter_empty_map"}, 200)
+        self.assertEqual(again["active_ads_with_repeated_empty"], 1)
+        recovered = radar.counter_diagnostics(state, ads, ["a"], {"a": "counter_measured"}, 300)
+        self.assertEqual(recovered["active_ads_with_recent_empty"], 0)
+        radar.counter_diagnostics(state, ads, ["a"], {"a": "counter_empty_map"}, 400)
+        ads["a"]["act"] = 0
+        self.assertEqual(radar.counter_diagnostics(state, ads, [], {}, 500)["active_ads_with_recent_empty"], 0)
+
     def test_inventory_full_but_measurement_coverage_partial(self):
         s = Counter(measure_hot=3116, measured_ok=2978, counter_empty_map=138)
         h = radar.collection_health(True, True, s)
