@@ -1,0 +1,16 @@
+name: Raw history consumers audit
+on:
+  push:
+    paths: [".github/workflows/raw-consumers-audit.yml"]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - name: Find all raw history access paths
+        run: |
+          git grep -n -E 'raw:|get_bytes\(|raw_history|raw_rows' -- ':!*.lock' ':!.github/workflows/*' | cut -c1-350 || true
+          echo "Tracked source paths:"
+          git ls-files | grep -E '\.(py|js|ts|mjs|yml|toml)$'
