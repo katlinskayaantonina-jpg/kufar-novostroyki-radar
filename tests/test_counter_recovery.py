@@ -53,6 +53,27 @@ class CounterRecovery(unittest.TestCase):
         self.assertEqual(s["counter_empty_map"], 1)
         self.assertEqual(s["counter_retry_recovered"], 1)
 
+    def test_recurring_empty_skips_only_immediate_retry(self):
+        calls = Counter()
+        def reader(a, *, attempts=3):
+            calls[a] += 1
+            if a == "12347":
+                return a, 9, 1, 20, "counter_measured"
+            if a == "12348" and attempts == 3:
+                return a, None, None, 10, "counter_err"
+            if a == "12348":
+                return a, 3, 1, 20, "counter_measured"
+            return a, None, None, 10, "counter_empty_map"
+        s = Counter()
+        result = radar.collect_counter_results(
+            ["12345", "12346", "12347", "12348"], reader=reader, stats=s,
+            known_empty={"12345", "12347", "12348"})
+        self.assertEqual(calls, {"12345": 1, "12346": 2, "12347": 1, "12348": 2})
+        self.assertEqual(s["counter_retry_suppressed_repeated_empty"], 1)
+        self.assertEqual(s["counter_retry_recovered"], 1)
+        self.assertIsNone(result[0][1])
+        self.assertEqual(result[2][1], 9)
+
     def test_retry_limit(self):
         calls = Counter()
         def reader(a, *, attempts=3):
