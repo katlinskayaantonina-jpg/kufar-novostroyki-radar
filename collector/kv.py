@@ -111,7 +111,11 @@ class KV:
             return default
         if raw[:2] == b"\x1f\x8b":
             raw = gzip.decompress(raw)
-        return json.loads(raw.decode("utf-8"))
+        obj = json.loads(raw.decode("utf-8"))
+        if key.startswith("raw:"):
+            from raw_codec import unpack
+            return unpack(obj)
+        return obj
 
     def put_json(self, key: str, obj, ttl_seconds: int | None = None) -> int:
         if key in ("state", "catalog", "fast"):
@@ -124,6 +128,12 @@ class KV:
             import packed_storage as ps
             if ps.enabled(self):
                 obj = {**obj, "partition_storage": ps.FORMAT}
+        if key.startswith("raw:") and os.environ.get("RADAR_RAW_COMPACT") == "1":
+            from raw_codec import pack, unpack
+            packed = pack(obj)
+            if unpack(packed) != obj:
+                raise RuntimeError("Raw history roundtrip failed")
+            obj = packed
         raw = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         gz = gzip.compress(raw, compresslevel=9)
         self.put_bytes(key, gz, ttl_seconds)
