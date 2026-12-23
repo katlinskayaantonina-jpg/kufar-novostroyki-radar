@@ -523,7 +523,7 @@ async function snapshotStore(mode, value, scope="full"){
     tx.oncomplete=()=>resolve(req.result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);
   });}finally{db.close();}
 }
-function validSnapshot(v){return Array.isArray(v)&&v.length===3&&v[0]?.ads&&v[0]?.companies&&v[0]?.profiles&&v[1]&&typeof v[1]==="object"&&v[2]?.last_run&&(v[1].__generation===undefined||Number(v[1].__generation)===Number(v[0].generated)&&Number(v[1].__generation)===Number(v[2].last_run));}
+function validSnapshot(v){return Array.isArray(v)&&v.length===3&&v[0]?.ads&&v[0]?.companies&&v[0]?.profiles&&v[1]&&typeof v[1]==="object"&&v[2]?.last_run&&v[2].quality!=="error"&&(v[0].generated===undefined||Number(v[0].generated)===Number(v[2].last_run))&&(v[1].__generation===undefined||Number(v[1].__generation)===Number(v[0].generated)&&Number(v[1].__generation)===Number(v[2].last_run));}
 async function loadSnapshot(){
   try{
     const v=await Promise.all([getJSON("catalog"),getJSON("cube"),getJSON("status")]);
@@ -2059,6 +2059,11 @@ function updateInventoryHeader(){
   if (age !== null && age > 2 && h >= 9) { statusEl.classList.add("warn"); label += " — объявления давно не обновлялись полностью"; }
   if(usingSavedSnapshot){statusEl.classList.add("warn");label="Резервные данные · "+label+" · Обновление недоступно";}
   if(refreshError){statusEl.classList.add("warn");label += " · Автообновление: "+refreshError;}
+  if(Number(CAT?.generated)>0){
+    const snapshotAge = Math.max(0, Math.floor((Date.now()/1000-Number(CAT.generated))/60));
+    label = "На экране: " + dtLocal(CAT.generated) + " · " + label;
+    if(snapshotAge>45 && h>=9){statusEl.classList.add("warn");label += " · Данные старше 45 мин ("+snapshotAge+" мин)";}
+  }
   statusEl.textContent = label;
   statusEl.title = "Последний сбор со всеми запланированными измерениями: " + (STATUS.last_full ? dtLocal(STATUS.last_full) : "не подтверждён")
     + ". Отсутствующие измерения не считаются нулевыми.";
@@ -2096,11 +2101,16 @@ async function checkForUpdates(){
   if(!TABS.some(t => t[0] === S.tab)) S.tab = "employees";
   if(innerWidth < 640) $("#fbox").open = false;
   $("#newOnly").checked = S.newOnly;
-  try{
-    [CAT, CUBE, STATUS] = await startSnapshot();
-  }catch(e){
-    $("#view").innerHTML = `<div class="center">Не удалось загрузить данные. Проверьте ссылку или обновите страницу через минуту.</div>`;
-    $("#status").textContent = "Нет данных"; $("#status").classList.add("warn"); return;
+  // Keep recovering even if the first request fails and no local snapshot exists.
+  for(;;){
+    try{
+      [CAT, CUBE, STATUS] = await startSnapshot();
+      break;
+    }catch(e){
+      $("#view").innerHTML = `<div class="center">Не удалось загрузить данные. Автоматическая повторная попытка через минуту.</div>`;
+      $("#status").textContent = "Нет данных · повтор через минуту"; $("#status").classList.add("warn");
+      await new Promise(resolve=>setTimeout(resolve,60000));
+    }
   }
   const initialCompany = Object.entries(CAT.companies).find(([key,label]) => String(label).trim() === "Этажи")?.[0];
   S.companies = initialCompany ? new Set([initialCompany]) : null;
