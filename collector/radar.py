@@ -180,12 +180,9 @@ def crawl(params: dict, max_pages: int = 120, stop=None, deadline=None) -> tuple
         if cursor:
             p["cursor"] = cursor
         r = http_get(SEARCH_API, params=p, deadline=deadline)
-        for wait in (20, 60):
-            if r.status_code != 403:
-                break
+        if r.status_code == 403:
             STATS["search_403"] += 1
-            retry_sleep(wait, deadline)
-            r = http_get(SEARCH_API, params=p, deadline=deadline)
+            raise RuntimeError("search HTTP 403")
         if r.status_code != 200:
             raise RuntimeError(f"search HTTP {r.status_code}")
         data = r.json()
@@ -411,6 +408,8 @@ def read_counter(ad_id: str, *, attempts=3) -> tuple[str, int | None, int | None
         r = http_get(url, headers={"User-Agent": H["User-Agent"], "Accept": "application/json", "Referer": "https://re.kufar.by/"},
                      timeout=(5, 15), attempts=attempts, allow_redirects=False)
         ts = now_ts()
+        if r.status_code == 403:
+            return ad_id, None, None, ts, "counter_forbidden"
         if r.status_code != 200:
             return ad_id, None, None, ts, "counter_http_err"
         if not r.text.strip():
@@ -432,10 +431,21 @@ def collect_counter_results(ids, reader=read_counter, stats=None):
     if stats is None:
         stats = STATS
     with cf.ThreadPoolExecutor(COUNTER_WORKERS) as ex:
-        observations = list(ex.map(reader, ids))
-        # Do not amplify an outage: only one extra read of each missing sample,
-        # and at most COUNTER_RETRY_CAP per entire collection.
-        retry_indexes = [i for i, r in enumerate(observations) if r[1] is None and r[4] != "counter_invalid_id"][:COUNTER_RETRY_CAP]
+        ids = list(ids)
+        observations = []
+        denied = False
+        batch_size = COUNTER_WORKERS * 10
+        for offset in range(0, len(ids), batch_size):
+            batch = list(ex.map(reader, ids[offset:offset + batch_size]))
+            observations.extend(batch)
+            if any(r[4] == "counter_forbidden" for r in batch):
+                denied = True
+                observations.extend((aid, None, None, now_ts(), "counter_skipped_source")
+                                    for aid in ids[offset + batch_size:])
+                break
+        # No repeat requests during a known refusal from the source.
+        retry_indexes = [] if denied else [i for i, r in enumerate(observations)
+                         if r[1] is None and r[4] != "counter_invalid_id"][:COUNTER_RETRY_CAP]
         stats["counter_retry_attempted"] = len(retry_indexes)
         for i, res in zip(retry_indexes, ex.map(lambda aid: reader(aid, attempts=1),
                                                 [observations[i][0] for i in retry_indexes])):
@@ -662,8 +672,18 @@ def main() -> int:
     try:
         district_raw, district_complete = crawl(DISTRICT_PARAMS, max_pages=150)
     except Exception as e:  # noqa: BLE001
-        # Kufar временно не отдаёт выдачу этому серверу: счётчики всё равно снимем
         STATS["district_error"] = str(e)[:80]  # type: ignore[assignment]
+        if str(e) == "search HTTP 403":
+            previous = kv.get_json("status") or {}
+            health = collection_health(False, False, STATS)
+            kv.put_json("status", {
+                **previous, "last_run": run_ts, "quality": "error",
+                "duration_s": round(time.time() - t_start),
+                "district_complete": False, "feeds_ok": False,
+                "stats": dict(STATS), **health,
+            })
+            log("Источник отказал (HTTP 403); предыдущий снимок не изменён.")
+            return 1
         district_raw, district_complete = [], False
     STATS["district_ads"] = len(district_raw)
     parsed: dict[str, dict] = {}
@@ -1071,6 +1091,7 @@ def main() -> int:
         "last_run": run_ts, "duration_s": duration, "bootstrap": bootstrap,
         "district_complete": district_complete, "full_feeds": full_feeds, "feeds_ok": feed_ok,
         "last_inventory_full": last_inventory_full, "status_detail_pause_until": detail_pause, **health,
+        "last_collection_complete": run_ts if health["collection_complete"] else previous.get("last_collection_complete"),
         "stats": dict(STATS), "sizes": {"state": size_state, "cube": size_cube, "catalog": size_cat},
         "polygon_source": state.get("polygon_source"),
         "cube_storage": "monthly-primary-v1" if staged_cube is not None else "legacy",
@@ -1078,7 +1099,7 @@ def main() -> int:
     kv.put_json("status", status)
     summary = json.dumps({"sec": duration, "boot": bootstrap, "district_complete": district_complete,
                           "full_feeds": full_feeds, "feeds_ok": feed_ok, "quality": quality,
-                          **health, "poly": state.get("polygon_source"), **dict(STATS),
+                          "poly": state.get("polygon_source"), **dict(STATS), **health,
                           "kb": {"state": size_state // 1024, "cube": size_cube // 1024, "catalog": size_cat // 1024}},
                          ensure_ascii=False)
     log("Готово: " + summary)
