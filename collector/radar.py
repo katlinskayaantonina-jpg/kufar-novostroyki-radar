@@ -427,7 +427,7 @@ def read_counter(ad_id: str, *, attempts=3) -> tuple[str, int | None, int | None
         return ad_id, None, None, now_ts(), "counter_err"
 
 
-def collect_counter_results(ids, reader=read_counter, stats=None):
+def collect_counter_results(ids, reader=read_counter, stats=None, outcomes=None):
     if stats is None:
         stats = STATS
     with cf.ThreadPoolExecutor(COUNTER_WORKERS) as ex:
@@ -456,7 +456,42 @@ def collect_counter_results(ids, reader=read_counter, stats=None):
     # count against measurement coverage. Unknown samples are never written as 0.
     stats.update(r[4] for r in observations)
     stats["measured_ok"] = sum(r[1] is not None for r in observations)
+    if outcomes is not None:
+        outcomes.update((r[0], r[4]) for r in observations)
     return [r[:4] for r in observations]
+
+
+def counter_diagnostics(state, ads, hot, outcomes, now):
+    """Track confirmed empty responses only; bounded to active ads and 48 hours."""
+    gaps = {aid: val for aid, val in state.get("counter_empty_streaks", {}).items()
+            if ads.get(aid, {}).get("act") and now - val[1] <= 172800}
+    hot = set(hot)
+    groups = defaultdict(Counter)
+    for aid, outcome in outcomes.items():
+        ad = ads[aid]
+        group = groups[f'{ad.get("c") or "unknown"}:{"hot" if aid in hot else "cold"}']
+        group["scheduled"] += 1
+        if outcome in ("counter_measured", "counter_sparse_phone"):
+            group["measured"] += 1
+            gaps.pop(aid, None)
+            if outcome == "counter_sparse_phone":
+                group["phone_missing"] += 1
+                if (ad.get("p") or 0) > 0:
+                    group["phone_missing_after_positive"] += 1
+        elif outcome == "counter_empty_map":
+            group["empty"] += 1
+            count = min(255, gaps.get(aid, [0, 0])[0] + 1)
+            gaps[aid] = [count, now]
+            if count >= 2:
+                group["repeated_empty"] += 1
+            if ad.get("m"):
+                group["empty_after_previous_measurement"] += 1
+        else:
+            group["error_or_skipped"] += 1
+    state["counter_empty_streaks"] = gaps
+    return {"by_company_priority": {k: dict(v) for k, v in sorted(groups.items())},
+            "active_ads_with_recent_empty": len(gaps),
+            "active_ads_with_repeated_empty": sum(val[0] >= 2 for val in gaps.values())}
 
 
 def bucket_for(t0: int, t1: int) -> tuple[str, int]:
@@ -930,7 +965,11 @@ def main() -> int:
     to_measure = hot + cold
     STATS["measure_hot"], STATS["measure_cold"] = len(hot), len(cold)
 
-    results = collect_counter_results(to_measure)
+    outcomes = {}
+    results = collect_counter_results(to_measure, outcomes=outcomes)
+    diagnostic = counter_diagnostics(state, ads_state, hot, outcomes, run_ts)
+    STATS["counter_repeated_empty"] = diagnostic["active_ads_with_repeated_empty"]
+    STATS["counter_sparse_after_positive"] = sum(g.get("phone_missing_after_positive", 0) for g in diagnostic["by_company_priority"].values())
 
     health = collection_health(district_complete, feed_ok, STATS)
     quality = collection_quality(district_complete, feed_ok, STATS)
@@ -1092,6 +1131,7 @@ def main() -> int:
         "district_complete": district_complete, "full_feeds": full_feeds, "feeds_ok": feed_ok,
         "last_inventory_full": last_inventory_full, "status_detail_pause_until": detail_pause, **health,
         "last_collection_complete": run_ts if health["collection_complete"] else previous.get("last_collection_complete"),
+        "counter_diagnostics": diagnostic,
         "stats": dict(STATS), "sizes": {"state": size_state, "cube": size_cube, "catalog": size_cat},
         "polygon_source": state.get("polygon_source"),
         "cube_storage": "monthly-primary-v1" if staged_cube is not None else "legacy",
