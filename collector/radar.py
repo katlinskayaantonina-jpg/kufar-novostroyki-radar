@@ -427,7 +427,7 @@ def read_counter(ad_id: str, *, attempts=3) -> tuple[str, int | None, int | None
         return ad_id, None, None, now_ts(), "counter_err"
 
 
-def collect_counter_results(ids, reader=read_counter, stats=None, outcomes=None):
+def collect_counter_results(ids, reader=read_counter, stats=None, outcomes=None, known_empty=None):
     if stats is None:
         stats = STATS
     with cf.ThreadPoolExecutor(COUNTER_WORKERS) as ex:
@@ -444,8 +444,12 @@ def collect_counter_results(ids, reader=read_counter, stats=None, outcomes=None)
                                     for aid in ids[offset + batch_size:])
                 break
         # No repeat requests during a known refusal from the source.
+        known_empty = known_empty or set()
+        suppressed = {i for i, r in enumerate(observations)
+                      if r[4] == "counter_empty_map" and r[0] in known_empty}
+        stats["counter_retry_suppressed_repeated_empty"] = len(suppressed) if not denied else 0
         retry_indexes = [] if denied else [i for i, r in enumerate(observations)
-                         if r[1] is None and r[4] != "counter_invalid_id"][:COUNTER_RETRY_CAP]
+                         if r[1] is None and r[4] != "counter_invalid_id" and i not in suppressed][:COUNTER_RETRY_CAP]
         stats["counter_retry_attempted"] = len(retry_indexes)
         for i, res in zip(retry_indexes, ex.map(lambda aid: reader(aid, attempts=1),
                                                 [observations[i][0] for i in retry_indexes])):
@@ -966,7 +970,10 @@ def main() -> int:
     STATS["measure_hot"], STATS["measure_cold"] = len(hot), len(cold)
 
     outcomes = {}
-    results = collect_counter_results(to_measure, outcomes=outcomes)
+    known_empty = {aid for aid, val in state.get("counter_empty_streaks", {}).items()
+                   if val[0] >= 2 and 0 <= run_ts - val[1] <= 172800
+                   and ads_state.get(aid, {}).get("act")}
+    results = collect_counter_results(to_measure, outcomes=outcomes, known_empty=known_empty)
     diagnostic = counter_diagnostics(state, ads_state, hot, outcomes, run_ts)
     STATS["counter_repeated_empty"] = diagnostic["active_ads_with_repeated_empty"]
     STATS["counter_sparse_after_positive"] = sum(g.get("phone_missing_after_positive", 0) for g in diagnostic["by_company_priority"].values())
