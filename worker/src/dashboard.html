@@ -2051,8 +2051,14 @@ function updateInventoryHeader(){
   let label = inventoryComplete ? "Объявления: полный обход " + dtLocal(STATUS.last_run)
     : (STATUS.quality === "error" ? "Ошибка сбора " : "Объявления: неполный обход ") + dtLocal(STATUS.last_run)
       + " · Последний полный обход: " + (inventoryAt ? dtLocal(inventoryAt) : "не подтверждён");
-  if (hasCoverage && attempted > 0) label += " · Счётчики: " + measured.toLocaleString("ru-RU") + " из " + attempted.toLocaleString("ru-RU")
-    + (measured < attempted ? " (нет данных: " + (attempted - measured).toLocaleString("ru-RU") + ")" : "");
+  if (hasCoverage && attempted > 0){
+    label += " · Счётчики: " + measured.toLocaleString("ru-RU") + " из " + attempted.toLocaleString("ru-RU")
+      + " (" + (100*measured/attempted).toFixed(1).replace(".",",") + "%)";
+    const unavailable = STATUS.counter_unavailable ?? stats.counter_empty_map ?? 0;
+    const failed = STATUS.counter_failed ?? Math.max(0,attempted-measured-unavailable);
+    if(unavailable)label += " · Нет данных от Kufar: " + unavailable.toLocaleString("ru-RU");
+    if(failed)label += " · Не получено из-за ошибок/пропуска: " + failed.toLocaleString("ru-RU");
+  }
   if (hasCoverage && attempted === 0) label += " · Нет счётчиков к замеру";
   statusEl.classList.toggle("warn", STATUS.quality !== "full" || !inventoryComplete);
   const h = new Date(Date.now()+TZ_OFF).getUTCHours();
@@ -2065,8 +2071,9 @@ function updateInventoryHeader(){
     if(snapshotAge>45 && h>=9){statusEl.classList.add("warn");label += " · Данные старше 45 мин ("+snapshotAge+" мин)";}
   }
   statusEl.textContent = label;
-  statusEl.title = "Последний сбор со всеми запланированными измерениями: " + (STATUS.last_full ? dtLocal(STATUS.last_full) : "не подтверждён")
-    + ". Отсутствующие измерения не считаются нулевыми.";
+  statusEl.title = "Последний обход без технических ошибок (допустимы пустые ответы источника): " + ((STATUS.last_collection_complete || (STATUS.collection_complete?STATUS.last_run:0)) ? dtLocal(STATUS.last_collection_complete || STATUS.last_run) : "не подтверждён")
+    + ". Последние 100% запланированных счётчиков: " + (STATUS.last_full ? dtLocal(STATUS.last_full) : "не подтверждены")
+    + ". Это не все объявления: старые замеряются по очереди. Пустые ответы не считаются нулями.";
 }
 async function checkForUpdates(){
   if(!CAT || document.hidden || refreshBusy || Date.now()-lastRefreshCheck<15000)return;
