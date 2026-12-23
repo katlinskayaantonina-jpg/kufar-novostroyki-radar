@@ -28,7 +28,7 @@ class CounterRecovery(unittest.TestCase):
             self.assertEqual((r[1], r[2], r[4]), expected)
 
     def test_failure_not_a_valid_empty_map(self):
-        for code, body, obj, outcome in [(403, "forbidden", None, "counter_http_err"),
+        for code, body, obj, outcome in [(403, "forbidden", None, "counter_forbidden"),
              (200, "", None, "counter_empty_body"), (200, "[]", [], "counter_no_metrics"),
              (200, "null fields", {"view": None, "phoneview": None}, "counter_no_metrics"),
              (200, "bad value", {"view": -1}, "counter_invalid_metrics")]:
@@ -63,6 +63,20 @@ class CounterRecovery(unittest.TestCase):
             r = radar.collect_counter_results(["12345", "12346", "12347"], reader=reader, stats=s)
         self.assertEqual(calls, {3: 3, 1: 2})
         self.assertEqual(s["counter_empty_map"], 3)
+
+    def test_source_denial_stops_followup_requests(self):
+        ids = [str(10000 + i) for i in range(3813)]
+        calls = Counter()
+        def reader(a, *, attempts=3):
+            calls[a] += 1
+            return a, None, None, 10, "counter_forbidden"
+        s = Counter()
+        results = radar.collect_counter_results(ids, reader=reader, stats=s)
+        self.assertEqual(len(results), len(ids))
+        self.assertLessEqual(sum(calls.values()), radar.COUNTER_WORKERS * 10)
+        self.assertEqual(s["counter_retry_attempted"], 0)
+        self.assertEqual(s["counter_forbidden"] + s["counter_skipped_source"], len(ids))
+        self.assertTrue(all(r[1] is None for r in results))
 
     def test_inventory_full_but_measurement_coverage_partial(self):
         s = Counter(measure_hot=3116, measured_ok=2978, counter_empty_map=138)
