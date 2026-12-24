@@ -1,0 +1,42 @@
+name: Verify live compact raw history
+on:
+  push:
+    paths: [".github/workflows/raw-live-verification.yml"]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests
+      - env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          PYTHONPATH=collector python - <<'PY'
+          import os, requests, json, gzip, datetime, collections
+          from kv import KV, clean_token, API
+          account=os.environ["CLOUDFLARE_ACCOUNT_ID"].strip()
+          r=requests.get(f"{API}/accounts/{account}/storage/kv/namespaces",headers={"Authorization":"Bearer "+clean_token(os.environ["CLOUDFLARE_API_TOKEN"])},params={"per_page":100},timeout=30)
+          r.raise_for_status()
+          kv=KV(namespace_id=next(x["id"] for x in r.json()["result"] if x["title"]=="radar-data"))
+          def forbidden(*a,**k): raise RuntimeError("Writes forbidden")
+          kv.put_bytes=kv.put_json=forbidden
+          from raw_codec import unpack
+          today=datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=3))).date()
+          for offset in (0,1,2):
+              day=str(today-datetime.timedelta(days=offset))
+              blob=kv.get_bytes("raw:"+day)
+              if not blob:
+                  print(day,"missing")
+                  continue
+              obj=json.loads(gzip.decompress(blob))
+              rows=unpack(obj)
+              legacy=len(gzip.compress(json.dumps(rows,separators=(",",":"),ensure_ascii=False).encode(),compresslevel=9))
+              print(json.dumps(dict(day=day,format=obj.get("format") if isinstance(obj,dict) else "legacy",rows=len(rows),stored=len(blob),legacy=legacy,saving_pct=round(100*(1-len(blob)/legacy),2))))
+          PY
