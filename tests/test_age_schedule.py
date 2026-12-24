@@ -30,3 +30,14 @@ class AgeScheduleTests(unittest.TestCase):
         self.assertEqual(select({aid:{"act":1,"c":"B","fs":now}},now,"E"),([aid],[]))
     def test_inactive(self):
         self.assertEqual(select({"1":{"act":0,"c":"E"}},ts(6),"E"),([],[]))
+    def test_missed_slot(self):
+        now=ts(9)
+        aid=next(str(i) for i in range(100) if phase(str(i),4)==0)
+        ads={aid:{"act":1,"c":"E","lt0":now-60*86400,"m":ts(6)}}
+        self.assertEqual(select(ads,ts(8,30),"E"),([],[aid]))
+        self.assertEqual(select(ads,ts(8,30),"E",{aid:ts(8)}),([],[]))
+    def test_morning_no_catchup_stampede(self):
+        now=ts(6)
+        aid=next(str(i) for i in range(100) if phase(str(i),8)!=0)
+        ads={aid:{"act":1,"c":"E","lt0":now-100*86400,"m":now-8*3600}}
+        self.assertEqual(select(ads,now,"E"),([],[]))
