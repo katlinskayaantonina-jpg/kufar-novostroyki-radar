@@ -40,3 +40,5 @@ jobs:
               legacy=len(gzip.compress(json.dumps(rows,separators=(",",":"),ensure_ascii=False).encode(),compresslevel=9))
               print(json.dumps(dict(day=day,format=obj.get("format") if isinstance(obj,dict) else "legacy",rows=len(rows),stored=len(blob),legacy=legacy,saving_pct=round(100*(1-len(blob)/legacy),2))))
           PY
+
+# Post-collection verification, 2026-12-24.
