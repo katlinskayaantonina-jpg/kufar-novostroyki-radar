@@ -41,3 +41,13 @@ class AgeScheduleTests(unittest.TestCase):
         aid=next(str(i) for i in range(100) if phase(str(i),8)!=0)
         ads={aid:{"act":1,"c":"E","lt0":now-100*86400,"m":now-8*3600}}
         self.assertEqual(select(ads,now,"E"),([],[]))
+    def test_boost_events(self):
+        from age_schedule import update_boosts
+        now=ts(6)
+        ads={str(i):{"act":1,"c":"E" if i!=5 else "B","lt0":now-100*86400,"m":now-86400} for i in range(7)}
+        events=[[now,str(i),kind,1,new] for i,(kind,new) in enumerate([("price",2),("raise",2),("back",""),("promo_pp",1),("promo_pp",0),("price",2),("photo",1)])]
+        boosts=update_boosts({},events,ads,now,"E",7200)
+        self.assertEqual(set(boosts),{"0","1","2","3"})
+        self.assertTrue(set(boosts).issubset(select(ads,now,"E",boosts=boosts)[0]))
+        self.assertEqual(update_boosts(boosts,[],ads,now+7200,"E",7200),{})
+        self.assertEqual(select(ads,ts(1),"E",boosts=boosts),([],[]))
