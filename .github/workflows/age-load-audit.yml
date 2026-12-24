@@ -1,0 +1,66 @@
+name: Read-only age load simulation
+on:
+  push:
+    paths: [".github/workflows/age-load-audit.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests
+      - name: Read existing catalog only
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          PYTHONPATH=collector python - <<'PY'
+          import os, requests, json, time
+          from collections import Counter
+          from kv import KV, clean_token, API
+          account=os.environ["CLOUDFLARE_ACCOUNT_ID"].strip()
+          headers={"Authorization":"Bearer "+clean_token(os.environ["CLOUDFLARE_API_TOKEN"])}
+          r=requests.get(f"{API}/accounts/{account}/storage/kv/namespaces",headers=headers,params={"per_page":100},timeout=30)
+          r.raise_for_status()
+          ns=next(x["id"] for x in r.json()["result"] if x["title"]=="radar-data")
+          kv=KV(namespace_id=ns)
+          def forbidden(*a,**k): raise RuntimeError("Writes forbidden")
+          kv.put_bytes=kv.put_json=forbidden
+          cat=kv.get_json("catalog")
+          status=kv.get_json("status")
+          now=cat.get("generated") or time.time()
+          counts=Counter()
+          for s in cat["ads"].values():
+              if not s.get("act"): continue
+              t=s.get("lt0")
+              age=(now-t)/86400 if t else None
+              group="unknown" if age is None or age<0 else "0-7" if age<=7 else "7-14" if age<=14 else "14-30" if age<=30 else "30-90" if age<=90 else "90+"
+              counts[(str(s.get("c")),group)]+=1
+          print(json.dumps({"generated":now,"companies":cat["companies"],"counts":[[c,g,n] for (c,g),n in sorted(counts.items())],"sizes":status.get("sizes"),"partition_storage":status.get("partition_storage"),"cube_storage":status.get("cube_storage")},ensure_ascii=False))
+          from datetime import datetime,timezone,timedelta
+          from hashlib import sha256
+          tz=timezone(timedelta(hours=3))
+          start=int(datetime.fromtimestamp(now,tz).replace(hour=6,minute=0,second=0,microsecond=0).timestamp())
+          active={aid:s for aid,s in cat["ads"].items() if s.get("act")}
+          print("COMPANIES",json.dumps(cat["companies"],ensure_ascii=False))
+          for company in sorted({str(s.get("c")) for s in active.values()}):
+              slots=[]
+              for k in range(38):
+                  t=start+k*1800
+                  n=0
+                  for aid,s in active.items():
+                      if str(s.get("c"))!=company: continue
+                      age=(t-(s.get("lt0") or s.get("fs") or t))/86400
+                      p=1 if age<=7 else 2 if age<=14 else 3 if age<=30 else 4 if age<=90 else 8
+                      phase=int.from_bytes(sha256(str(aid).encode()).digest()[:8],"big")
+                      n+=int(k%p==phase%p)
+                  slots.append(n)
+              other=[sum(1 for aid,s in active.items() if str(s.get("c"))==company and k%16==int.from_bytes(sha256(str(aid).encode()).digest()[:8],"big")%16) for k in range(38)]
+              print("LOAD",json.dumps({"company":company,"age_slots":slots,"eight_hour_slots":other}))
+          PY
