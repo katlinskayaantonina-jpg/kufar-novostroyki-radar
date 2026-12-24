@@ -12,7 +12,8 @@ def period_slots(ad, now, etagi):
     return 1 if age<=7 else 2 if age<=14 else 3 if age<=30 else 4 if age<=90 else 8
 def phase(aid, period):
     return int.from_bytes(sha256(str(aid).encode()).digest()[:8],"big")%period
-def select(ads, now, etagi):
+def select(ads, now, etagi, attempts=None):
+    attempts=attempts or {}
     local=datetime.fromtimestamp(now,MINSK)
     slot=local.hour*2+local.minute//30
     if 2<=slot<12:
@@ -28,6 +29,14 @@ def select(ads, now, etagi):
         # use their normal phase after the discovery slot.
         first=not last and now-(ad.get("fs") or 0)<1800
         due=offset%period==phase(aid,period)
-        if first or due:
+        # Catch up missed slots only within the current daytime window.
+        # Last attempt, not last success, avoids hammering unavailable counters.
+        previous=attempts.get(aid) or last
+        start=now-(offset*1800+local.minute%30*60+local.second)
+        missed=False
+        if previous>=start and previous<now and not due:
+            prev_slot=int((previous-start)//1800)
+            missed=any(k%period==phase(aid,period) for k in range(prev_slot+1,offset))
+        if first or due or missed:
             (hot if period==1 or first else cold).append(aid)
     return hot,cold
