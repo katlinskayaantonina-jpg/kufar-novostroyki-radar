@@ -12,7 +12,8 @@ def period_slots(ad, now, etagi):
     return 1 if age<=7 else 2 if age<=14 else 3 if age<=30 else 4 if age<=90 else 8
 def phase(aid, period):
     return int.from_bytes(sha256(str(aid).encode()).digest()[:8],"big")%period
-def select(ads, now, etagi, attempts=None):
+def select(ads, now, etagi, attempts=None, boosts=None):
+    boosts=boosts or {}
     attempts=attempts or {}
     local=datetime.fromtimestamp(now,MINSK)
     slot=local.hour*2+local.minute//30
@@ -24,6 +25,8 @@ def select(ads, now, etagi, attempts=None):
     for aid,ad in ads.items():
         if not ad.get("act"): continue
         period=period_slots(ad,now,etagi)
+        if ad.get('c')==etagi and boosts.get(aid,0)>now:
+            period=1
         last=ad.get("m") or 0
         # A newly discovered ad is measured immediately. Repeated empty responses
         # use their normal phase after the discovery slot.
@@ -40,3 +43,14 @@ def select(ads, now, etagi, attempts=None):
         if first or due or missed:
             (hot if period==1 or first else cold).append(aid)
     return hot,cold
+
+def update_boosts(previous, events, ads, now, etagi, duration_seconds):
+    """Explicit duration supplied by caller; no production default."""
+    result={aid:until for aid,until in previous.items()
+            if until>now and ads.get(aid,{}).get("act")}
+    for _,aid,kind,old,new in events:
+        ad=ads.get(aid,{})
+        if not ad.get("act") or ad.get("c")!=etagi: continue
+        if kind in ("price","raise","back") or (kind in ("promo_hl","promo_pp","promo_rb") and new):
+            result[aid]=max(result.get(aid,0),now+duration_seconds)
+    return result
