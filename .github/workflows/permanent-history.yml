@@ -37,6 +37,7 @@ jobs:
           from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
           sys.path.insert(0,"collector")
           from kv import KV,clean_token,API,NAMESPACE_TITLE
+          from raw_codec import unpack as unpack_raw
           repo=os.environ["GITHUB_REPOSITORY"]
           token=clean_token(os.environ["CLOUDFLARE_API_TOKEN"])
           account=os.environ["CLOUDFLARE_ACCOUNT_ID"].strip()
@@ -70,6 +71,11 @@ jobs:
           def gh(*args):
               return subprocess.check_output(["gh",*args],text=True).strip()
           def obj(b):return json.loads(gzip.decompress(b) if b[:2]==b"\x1f\x8b" else b)
+          def raw_rows(value):
+              # Validate both legacy lists and compact raw-index-v1 without changing stored bytes.
+              rows=unpack_raw(value)
+              if not isinstance(rows,list):raise ValueError("Invalid decoded raw dataset")
+              return len(rows)
           def digest(b):return hashlib.sha256(b).hexdigest()
           def derive(salt):return Scrypt(salt=salt,length=32,n=2**17,r=8,p=1).derive(secret.encode())
           magic=b"RPH1";aad=b"radar-permanent-history-v1"
@@ -82,7 +88,7 @@ jobs:
                   m=p["manifest"][name]
                   assert len(b)==m["bytes"] and digest(b)==m["sha256"]
                   x=obj(b)
-                  if name.startswith("raw:"):assert isinstance(x,list) and len(x)==m["rows"]
+                  if name.startswith("raw:"):assert raw_rows(x)==m["rows"]
                   else:assert isinstance(x,dict)
               assert {"catalog","cube","state","status","fast"}<=set(p["data"])
               return p
@@ -138,8 +144,7 @@ jobs:
           for name,b in list(data.items()):
               x=obj(b);m={"bytes":len(b),"sha256":digest(b)}
               if name.startswith("raw:"):
-                  assert isinstance(x,list)
-                  m["rows"]=len(x)
+                  m["rows"]=raw_rows(x)
                   old=prior.get(name)
                   # Identical daily bytes need not be published repeatedly.
                   if old and old["sha256"]==m["sha256"]:
